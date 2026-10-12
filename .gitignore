@@ -1,0 +1,15 @@
+.DS_Store
+*.iml
+.gradle/
+.kotlin/
+build/
+/local.properties
+/.idea/
+/captures/
+.externalNativeBuild/
+.cxx/
+
+# Agent scratch — worktrees, SDD ledgers, plans and specs. Never part of the package.
+/.claude/worktrees/
+/.superpowers/
+/docs/superpowers/

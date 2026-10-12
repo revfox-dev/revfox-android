@@ -1,0 +1,82 @@
+package com.revfox
+
+import java.net.URI
+
+/**
+ * How RevFox talks to your backend.
+ *
+ * @property apiKey The app's API key from the RevFox dashboard.
+ * @property baseUrl Where your RevFox backend runs, such as
+ *   `https://revfox.your-domain.com`.
+ * @property customerId Your own id for the signed-in customer, when you know
+ *   it at launch. Leave it `null` to start anonymously.
+ * @property transactionFinisher Whether RevFox acknowledges and consumes
+ *   purchases ([RevFoxTransactionFinisher.AUTOMATIC]) or your code does.
+ * @property allowInsecure Permits an `http` [baseUrl]. Local development only.
+ * @property environment Which entitlements this build reads. `null` picks
+ *   [RevFoxEnvironment.SANDBOX] for debuggable builds and
+ *   [RevFoxEnvironment.PRODUCTION] otherwise. Set it explicitly for a release
+ *   build that license testers buy through.
+ * @property consumableProductIds One-time products that can be bought again.
+ *   Google Play does not say which products are consumable, so RevFox consumes
+ *   exactly these and acknowledges every other purchase.
+ */
+public data class RevFoxConfiguration @JvmOverloads constructor(
+    val apiKey: String,
+    val baseUrl: String,
+    val customerId: String? = null,
+    val transactionFinisher: RevFoxTransactionFinisher = RevFoxTransactionFinisher.AUTOMATIC,
+    val allowInsecure: Boolean = false,
+    val environment: RevFoxEnvironment? = null,
+    val consumableProductIds: Set<String> = emptySet(),
+) {
+
+    internal fun validate() {
+        if (apiKey.isBlank()) {
+            throw RevFoxError("invalid_api_key", "API key must not be empty.")
+        }
+
+        val uri = try {
+            URI(baseUrl)
+        } catch (e: Exception) {
+            throw RevFoxError("invalid_base_url", "baseUrl is not a valid URL.")
+        }
+
+        when (uri.scheme?.lowercase()) {
+            "https" -> Unit
+            "http" -> if (!allowInsecure) {
+                throw RevFoxError(
+                    "insecure_url",
+                    "http baseUrl requires allowInsecure = true (use only for local dev).",
+                )
+            }
+            null -> throw RevFoxError(
+                "invalid_base_url",
+                "baseUrl must have a scheme (https or http).",
+            )
+            else -> throw RevFoxError(
+                "invalid_base_url",
+                "baseUrl scheme must be https (or http with allowInsecure).",
+            )
+        }
+
+        if (uri.host.isNullOrEmpty()) {
+            throw RevFoxError("invalid_base_url", "baseUrl must have a host.")
+        }
+
+        if (customerId != null && customerId.isBlank()) {
+            throw RevFoxError(
+                "invalid_customer_id",
+                "customerId must not be empty or whitespace.",
+            )
+        }
+    }
+}
+
+public enum class RevFoxTransactionFinisher {
+    /** Managed mode — the SDK acknowledges and consumes purchases. */
+    AUTOMATIC,
+
+    /** Observer mode — your code acknowledges and consumes them. */
+    MANUAL,
+}
