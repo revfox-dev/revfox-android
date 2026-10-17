@@ -41,3 +41,15 @@ class PresentedPackageTest {
         assertEquals(listOf<String?>(null), p.backend.purchasePackageIds)
     }
 }
+
+/** Google only looks up a one-time product's purchase together with its product id. */
+class PlayProductIdTest {
+
+    @Test fun purchaseAndTransferSendThePlayProductId() = runTest {
+        val p = Pipeline()
+        p.submit(storePurchase(productId = "pro:monthly"))
+        p.linker.link(storePurchase(token = "token-2", productId = "coins_100"), "alice", isAnonymous = false)
+        assertEquals(listOf<String?>("pro"), p.backend.purchaseProductIds)
+        assertEquals(listOf<String?>("coins_100"), p.backend.transferProductIds)
+    }
+}

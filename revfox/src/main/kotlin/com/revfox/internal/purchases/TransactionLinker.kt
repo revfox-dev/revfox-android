@@ -35,7 +35,7 @@ internal class TransactionLinker(
 
     suspend fun link(purchase: StorePurchase, customerId: String, isAnonymous: Boolean): Outcome {
         return try {
-            backendClient.sendTransferEvent(customerId, purchase.purchaseToken)
+            backendClient.sendTransferEvent(customerId, purchase.purchaseToken, purchase.playProductId)
             Outcome.Linked
         } catch (e: RevFoxError) {
             when (e.transferRejection) {

@@ -28,11 +28,20 @@ internal interface BackendClient {
         attributes: Map<String, String>?,
     ): CustomerResponse
 
-    suspend fun sendTransferEvent(customerId: String, purchaseToken: String): TransferResponse
+    /**
+     * @param productId The Play product id. Required for one-time products,
+     *   whose purchase Google only looks up together with it.
+     */
+    suspend fun sendTransferEvent(customerId: String, purchaseToken: String, productId: String? = null): TransferResponse
 
+    /**
+     * @param productId The Play product id. Required for one-time products,
+     *   whose purchase Google only looks up together with it.
+     */
     suspend fun sendPurchaseEvent(
         customerId: String,
         purchaseToken: String,
+        productId: String? = null,
         presentedPackageId: String? = null,
     ): PurchaseResponse
 
@@ -68,8 +77,8 @@ internal class HttpBackendClient(
         CustomerResponse.serializer(),
     )
 
-    override suspend fun sendTransferEvent(customerId: String, purchaseToken: String): TransferResponse = post(
-        TransferEventBody(customerId = customerId, receipt = purchaseToken),
+    override suspend fun sendTransferEvent(customerId: String, purchaseToken: String, productId: String?): TransferResponse = post(
+        TransferEventBody(customerId = customerId, receipt = purchaseToken, productId = productId),
         TransferEventBody.serializer(),
         TransferResponse.serializer(),
     )
@@ -77,9 +86,15 @@ internal class HttpBackendClient(
     override suspend fun sendPurchaseEvent(
         customerId: String,
         purchaseToken: String,
+        productId: String?,
         presentedPackageId: String?,
     ): PurchaseResponse = post(
-        PurchaseEventBody(customerId = customerId, receipt = purchaseToken, presentedPackageId = presentedPackageId),
+        PurchaseEventBody(
+            customerId = customerId,
+            receipt = purchaseToken,
+            productId = productId,
+            presentedPackageId = presentedPackageId,
+        ),
         PurchaseEventBody.serializer(),
         PurchaseResponse.serializer(),
     )

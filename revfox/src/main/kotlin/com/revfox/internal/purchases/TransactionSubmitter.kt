@@ -93,7 +93,12 @@ internal class TransactionSubmitter(
         ledger.markPending(purchase.purchaseToken, customerId, packageId)
 
         val response = try {
-            backendClient.sendPurchaseEvent(customerId, purchase.purchaseToken, packageId)
+            backendClient.sendPurchaseEvent(
+                customerId,
+                purchase.purchaseToken,
+                productId = purchase.playProductId,
+                presentedPackageId = packageId,
+            )
         } catch (e: RevFoxError) {
             return@withLock handleFailure(e, purchase, finishesTransactions)
         } catch (e: CancellationException) {

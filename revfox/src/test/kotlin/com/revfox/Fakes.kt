@@ -33,6 +33,10 @@ internal class FakeBackend : BackendClient {
     val customerCalls = mutableListOf<CustomerCall>()
     val purchaseCalls = mutableListOf<Pair<String, String>>()
 
+    /** The Play product id each purchase and transfer call sent, in order. */
+    val purchaseProductIds = mutableListOf<String?>()
+    val transferProductIds = mutableListOf<String?>()
+
     /** The package each purchase call reported, in order. */
     val purchasePackageIds = mutableListOf<String?>()
     val transferCalls = mutableListOf<Pair<String, String>>()
@@ -59,17 +63,20 @@ internal class FakeBackend : BackendClient {
         return customerHandler(call)
     }
 
-    override suspend fun sendTransferEvent(customerId: String, purchaseToken: String): TransferResponse {
+    override suspend fun sendTransferEvent(customerId: String, purchaseToken: String, productId: String?): TransferResponse {
         transferCalls += customerId to purchaseToken
+        transferProductIds += productId
         return transferHandler(customerId, purchaseToken)
     }
 
     override suspend fun sendPurchaseEvent(
         customerId: String,
         purchaseToken: String,
+        productId: String?,
         presentedPackageId: String?,
     ): PurchaseResponse {
         purchaseCalls += customerId to purchaseToken
+        purchaseProductIds += productId
         purchasePackageIds += presentedPackageId
         return purchaseHandler(customerId, purchaseToken)
     }

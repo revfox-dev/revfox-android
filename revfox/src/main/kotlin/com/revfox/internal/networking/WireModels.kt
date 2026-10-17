@@ -25,6 +25,11 @@ internal data class PurchaseEventBody(
     @SerialName("country") val country: String? = null,
     @SerialName("store") val store: String = PLAY_STORE,
     @SerialName("event_type") val eventType: String = "PURCHASE",
+    /**
+     * The Play product id. Google only looks up a one-time product's
+     * purchase together with it, so the backend needs it to verify one.
+     */
+    @SerialName("product_id") val productId: String? = null,
     /** The package the product was shown in. Left out when there is none. */
     @SerialName("presented_package_id") val presentedPackageId: String? = null,
 )
@@ -35,6 +40,8 @@ internal data class TransferEventBody(
     @SerialName("receipt") val receipt: String,
     @SerialName("store") val store: String = PLAY_STORE,
     @SerialName("event_type") val eventType: String = "TRANSFER",
+    /** The Play product id, needed to verify a one-time product's purchase. */
+    @SerialName("product_id") val productId: String? = null,
 )
 
 @Serializable
