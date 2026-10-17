@@ -334,10 +334,12 @@ public class RevFox internal constructor(
         val pkg = response.packages.orEmpty().firstOrNull { it.packageIdentifier == id }
             ?: throw RevFoxError("package_not_found", "No package \"$id\" is configured for this app and store.")
 
+        // Each product remembers the package it was shown in, so buying it
+        // reports that package without the app passing it along.
         return RevFoxPackage(
             id = pkg.packageIdentifier,
             displayName = pkg.packageDisplayName,
-            products = fetchProducts(pkg.storeIds.orEmpty()),
+            products = fetchProducts(pkg.storeIds.orEmpty()).map { it.copy(packageId = pkg.packageIdentifier) },
         )
     }
 
@@ -465,10 +467,12 @@ public class RevFox internal constructor(
                     )
                 if (purchase.isPending) {
                     // A payment that needs the customer to act. The purchase
-                    // arrives later through the update listener.
+                    // arrives later through the update listener, and is
+                    // reported with its package then.
+                    components.submitter.notePendingPurchase(purchase, context.customerId, product.packageId)
                     RevFoxPurchaseResult.Pending
                 } else {
-                    record(purchase.copy(productId = product.id), context, components)
+                    record(purchase.copy(productId = product.id), context, components, presentedPackageId = product.packageId)
                 }
             }
         }
@@ -542,12 +546,14 @@ public class RevFox internal constructor(
         purchase: StorePurchase,
         context: PurchaseContext,
         components: Components,
+        presentedPackageId: String?,
     ): RevFoxPurchaseResult {
         val outcome = components.submitter.submit(
             purchase,
             customerId = context.customerId,
             isAnonymous = context.isAnonymous,
             finishesTransactions = context.finishesTransactions,
+            presentedPackageId = presentedPackageId,
         )
 
         return when (outcome) {

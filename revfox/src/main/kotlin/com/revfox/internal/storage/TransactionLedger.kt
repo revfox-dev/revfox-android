@@ -17,7 +17,7 @@ import kotlinx.serialization.builtins.serializer
  */
 internal interface TransactionLedger {
     fun entry(purchaseToken: String): TransactionLedgerEntry?
-    fun markPending(purchaseToken: String, customerId: String)
+    fun markPending(purchaseToken: String, customerId: String, packageId: String? = null)
     fun markSynced(purchaseToken: String)
     fun forget(purchaseToken: String)
     fun clear()
@@ -31,6 +31,11 @@ internal data class TransactionLedgerEntry(
      */
     val customerId: String,
     val isSynced: Boolean,
+    /**
+     * The package the product was bought from, so a post retried on a later
+     * launch, or a pending purchase that goes through, still reports it.
+     */
+    val packageId: String? = null,
 )
 
 internal class PreferencesTransactionLedger(private val store: KeyValueStore) : TransactionLedger {
@@ -39,11 +44,17 @@ internal class PreferencesTransactionLedger(private val store: KeyValueStore) : 
 
     override fun entry(purchaseToken: String): TransactionLedgerEntry? = synchronized(lock) { entries[purchaseToken] }
 
-    override fun markPending(purchaseToken: String, customerId: String) = mutate { entries ->
+    override fun markPending(purchaseToken: String, customerId: String, packageId: String?) = mutate { entries ->
         // A purchase already seen for this customer keeps what it has; re-posting
-        // it would be harmless but pointless.
-        if (entries[purchaseToken]?.customerId == customerId) return@mutate
-        entries[purchaseToken] = TransactionLedgerEntry(customerId, isSynced = false)
+        // it would be harmless but pointless. It only learns a package it lacked.
+        val existing = entries[purchaseToken]
+        if (existing?.customerId == customerId) {
+            if (existing.packageId == null && packageId != null) {
+                entries[purchaseToken] = existing.copy(packageId = packageId)
+            }
+            return@mutate
+        }
+        entries[purchaseToken] = TransactionLedgerEntry(customerId, isSynced = false, packageId = packageId)
     }
 
     override fun markSynced(purchaseToken: String) = mutate { entries ->

@@ -59,12 +59,25 @@ internal class TransactionSubmitter(
     /** One purchase at a time, so a redelivery cannot race its own first report. */
     private val mutex = Mutex()
 
+    /**
+     * Remembers the package of a purchase Play left pending, so it is
+     * reported with it once the payment goes through, even on a later launch.
+     */
+    fun notePendingPurchase(purchase: StorePurchase, customerId: String, packageId: String?) {
+        if (packageId != null) ledger.markPending(purchase.purchaseToken, customerId, packageId)
+    }
+
+    /**
+     * @param presentedPackageId The package the app showed the product in, for
+     *   a purchase made through [com.revfox.RevFox.purchase].
+     */
     suspend fun submit(
         purchase: StorePurchase,
         customerId: String,
         isAnonymous: Boolean,
         finishesTransactions: Boolean,
         ignoringLedger: Boolean = false,
+        presentedPackageId: String? = null,
     ): Outcome = mutex.withLock {
         val entry = ledger.entry(purchase.purchaseToken)
         if (!ignoringLedger && entry != null && entry.isSynced && entry.customerId == customerId) {
@@ -74,10 +87,13 @@ internal class TransactionSubmitter(
             return@withLock Outcome.AlreadyRecorded
         }
 
-        ledger.markPending(purchase.purchaseToken, customerId)
+        // A retry on a later launch, or a pending purchase that went through,
+        // finds the package in the ledger.
+        val packageId = presentedPackageId ?: entry?.packageId
+        ledger.markPending(purchase.purchaseToken, customerId, packageId)
 
         val response = try {
-            backendClient.sendPurchaseEvent(customerId, purchase.purchaseToken)
+            backendClient.sendPurchaseEvent(customerId, purchase.purchaseToken, packageId)
         } catch (e: RevFoxError) {
             return@withLock handleFailure(e, purchase, finishesTransactions)
         } catch (e: CancellationException) {

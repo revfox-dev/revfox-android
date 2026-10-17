@@ -25,6 +25,8 @@ internal data class PurchaseEventBody(
     @SerialName("country") val country: String? = null,
     @SerialName("store") val store: String = PLAY_STORE,
     @SerialName("event_type") val eventType: String = "PURCHASE",
+    /** The package the product was shown in. Left out when there is none. */
+    @SerialName("presented_package_id") val presentedPackageId: String? = null,
 )
 
 @Serializable

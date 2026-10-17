@@ -27,6 +27,12 @@ public data class RevFoxProduct(
     /** The offer [RevFox.purchase] applies when you do not name one. */
     val introductoryOffer: RevFoxOffer?,
     val promotionalOffers: List<RevFoxOffer>,
+    /**
+     * The RevFox package this product was fetched through with
+     * [RevFox.fetchPackage], or `null` for a product fetched on its own.
+     * Buying the product reports it as the package the customer was shown.
+     */
+    val packageId: String? = null,
 )
 
 public enum class RevFoxProductKind {

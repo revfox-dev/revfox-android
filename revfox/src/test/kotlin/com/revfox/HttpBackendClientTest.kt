@@ -62,6 +62,19 @@ class HttpBackendClientTest {
         assertNull(response.benefits)
     }
 
+    @Test fun purchaseEventSendsThePresentedPackage() = runTest {
+        server.enqueue(MockResponse().setBody("""{"success":true,"event_type":"PURCHASE","customer_id":"alice","transaction":{"id":"GPA.1","original_transaction_id":"GPA.1","customer_id":"alice","environment":"PRODUCTION","store":"PLAY_STORE","product_id":"pro:monthly","product_display_name":null,"purchased_at_ms":1,"expires_at_ms":2,"price":9.99,"price_in_purchased_currency":9.99,"amount_paid":9.99,"currency":"USD","type":"INITIAL_PURCHASE","commission_percentage":0.15,"tax_percentage":0}}"""))
+        server.enqueue(MockResponse().setBody("""{"success":true,"event_type":"PURCHASE","customer_id":"alice","transaction":{"id":"GPA.1","original_transaction_id":"GPA.1","customer_id":"alice","environment":"PRODUCTION","store":"PLAY_STORE","product_id":"pro:monthly","product_display_name":null,"purchased_at_ms":1,"expires_at_ms":2,"price":9.99,"price_in_purchased_currency":9.99,"amount_paid":9.99,"currency":"USD","type":"INITIAL_PURCHASE","commission_percentage":0.15,"tax_percentage":0}}"""))
+
+        client.sendPurchaseEvent("alice", "play-token", presentedPackageId = "premium")
+        client.sendPurchaseEvent("alice", "play-token")
+
+        val withPackage = Json.parseToJsonElement(server.takeRequest().body.readUtf8()).jsonObject
+        val without = Json.parseToJsonElement(server.takeRequest().body.readUtf8()).jsonObject
+        assertEquals("premium", withPackage["presented_package_id"]!!.jsonPrimitive.content)
+        assertFalse("presented_package_id" in without)
+    }
+
     @Test fun errorsKeepTheirStatus() = runTest {
         server.enqueue(MockResponse().setResponseCode(400).setBody("transaction not found\n"))
         try {

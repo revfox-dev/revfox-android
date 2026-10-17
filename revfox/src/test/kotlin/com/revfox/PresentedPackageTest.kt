@@ -1,0 +1,43 @@
+package com.revfox
+
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Test
+import java.io.IOException
+
+/**
+ * A purchase reports the package its product was shown in, so the backend can
+ * tell which package sold it, on every later event of the subscription too.
+ */
+class PresentedPackageTest {
+
+    @Test fun purchaseReportsItsPackage() = runTest {
+        val p = Pipeline()
+        p.submitter.submit(storePurchase(), "alice", isAnonymous = false, finishesTransactions = true, presentedPackageId = "premium")
+        assertEquals(listOf<String?>("premium"), p.backend.purchasePackageIds)
+    }
+
+    @Test fun retriedPostKeepsThePackage() = runTest {
+        val p = Pipeline()
+        p.backend.purchaseHandler = { _, _ -> throw IOException("offline") }
+        p.submitter.submit(storePurchase(), "alice", isAnonymous = false, finishesTransactions = true, presentedPackageId = "premium")
+        // A later launch offers the purchase again, without the purchase call
+        // that knew the package.
+        p.backend.purchaseHandler = { c, _ -> purchaseResponse(c, "GPA.token-1") }
+        p.submit()
+        assertEquals(listOf<String?>("premium", "premium"), p.backend.purchasePackageIds)
+    }
+
+    @Test fun pendingPurchaseIsReportedWithItsPackage() = runTest {
+        val p = Pipeline()
+        p.submitter.notePendingPurchase(storePurchase(), "alice", "premium")
+        p.submit()
+        assertEquals(listOf<String?>("premium"), p.backend.purchasePackageIds)
+    }
+
+    @Test fun purchaseWithoutPackageSendsNone() = runTest {
+        val p = Pipeline()
+        p.submit()
+        assertEquals(listOf<String?>(null), p.backend.purchasePackageIds)
+    }
+}

@@ -30,7 +30,11 @@ internal interface BackendClient {
 
     suspend fun sendTransferEvent(customerId: String, purchaseToken: String): TransferResponse
 
-    suspend fun sendPurchaseEvent(customerId: String, purchaseToken: String): PurchaseResponse
+    suspend fun sendPurchaseEvent(
+        customerId: String,
+        purchaseToken: String,
+        presentedPackageId: String? = null,
+    ): PurchaseResponse
 
     suspend fun sendPackagesEvent(ids: List<String>): PackagesResponse
 }
@@ -70,8 +74,12 @@ internal class HttpBackendClient(
         TransferResponse.serializer(),
     )
 
-    override suspend fun sendPurchaseEvent(customerId: String, purchaseToken: String): PurchaseResponse = post(
-        PurchaseEventBody(customerId = customerId, receipt = purchaseToken),
+    override suspend fun sendPurchaseEvent(
+        customerId: String,
+        purchaseToken: String,
+        presentedPackageId: String?,
+    ): PurchaseResponse = post(
+        PurchaseEventBody(customerId = customerId, receipt = purchaseToken, presentedPackageId = presentedPackageId),
         PurchaseEventBody.serializer(),
         PurchaseResponse.serializer(),
     )
