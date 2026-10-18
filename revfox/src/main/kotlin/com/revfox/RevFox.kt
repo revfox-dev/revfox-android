@@ -52,6 +52,18 @@ public class RevFox internal constructor(
 ) {
 
     public companion object {
+        @Volatile
+        internal var platformInfo: RevFoxPlatformInfo? = null
+
+        /**
+         * Names the wrapper this SDK runs under. Call it before [initialize];
+         * apps using RevFox directly never need it.
+         */
+        @JvmStatic
+        public fun setPlatformInfo(info: RevFoxPlatformInfo?) {
+            platformInfo = info
+        }
+
         @JvmStatic
         public val shared: RevFox by lazy {
             // Work the SDK starts on its own must never take the host app down.

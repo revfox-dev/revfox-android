@@ -5,6 +5,8 @@ import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.os.Build
 import com.revfox.BuildConfig
+import com.revfox.RevFox
+import com.revfox.RevFoxPlatformInfo
 import java.util.Locale
 import java.util.TimeZone
 
@@ -30,11 +32,11 @@ internal class AndroidDeviceAttributes(
             AttributeKey.OS_VERSION to osVersion(Build.VERSION.RELEASE.orEmpty(), Build.VERSION.SDK_INT),
             AttributeKey.DEVICE_MANUFACTURER to Build.MANUFACTURER.orEmpty(),
             AttributeKey.DEVICE_MODEL to Build.MODEL.orEmpty(),
-            AttributeKey.SDK_VERSION to BuildConfig.SDK_VERSION,
             AttributeKey.LOCALE to Locale.getDefault().toString(),
             AttributeKey.TIMEZONE to TimeZone.getDefault().id,
             AttributeKey.INSTALL_SOURCE to installSource(),
         )
+        attributes[AttributeKey.SDK_VERSION] = sdkVersion(RevFox.platformInfo, BuildConfig.SDK_VERSION)
         packageVersion()?.let { (name, code) ->
             name?.let { attributes[AttributeKey.APP_VERSION] = it }
             attributes[AttributeKey.APP_BUILD] = code.toString()
@@ -86,3 +88,11 @@ internal fun osVersion(release: String, apiLevel: Int): String = when {
     apiLevel > 0 -> "$release (API $apiLevel)"
     else -> release
 }
+
+/**
+ * The SDK the app is built with: this one's version, or a wrapper's name and
+ * version, `flutter 0.2.0`. A wrapper's release pins the version of this SDK
+ * it ships, so its own version says which this is too.
+ */
+internal fun sdkVersion(platform: RevFoxPlatformInfo?, nativeVersion: String): String =
+    platform?.let { "${it.flavor} ${it.version}" } ?: nativeVersion
