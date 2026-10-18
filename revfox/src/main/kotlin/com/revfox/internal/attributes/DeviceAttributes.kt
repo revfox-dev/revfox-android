@@ -27,7 +27,7 @@ internal class AndroidDeviceAttributes(
     override suspend fun collect(): Map<String, String> {
         val attributes = mutableMapOf(
             AttributeKey.PLATFORM to "android",
-            AttributeKey.OS_VERSION to Build.VERSION.RELEASE.orEmpty(),
+            AttributeKey.OS_VERSION to osVersion(Build.VERSION.RELEASE.orEmpty(), Build.VERSION.SDK_INT),
             AttributeKey.DEVICE_MANUFACTURER to Build.MANUFACTURER.orEmpty(),
             AttributeKey.DEVICE_MODEL to Build.MODEL.orEmpty(),
             AttributeKey.SDK_VERSION to BuildConfig.SDK_VERSION,
@@ -74,4 +74,15 @@ internal class AndroidDeviceAttributes(
             else -> installer
         }
     }
+}
+
+/**
+ * The Android version with its API level, `14 (API 34)`, the form RevenueCat's
+ * `$deviceVersion` is imported in. The release name alone does not tell
+ * developer previews and point releases apart; the API level does.
+ */
+internal fun osVersion(release: String, apiLevel: Int): String = when {
+    release.isBlank() -> if (apiLevel > 0) "API $apiLevel" else ""
+    apiLevel > 0 -> "$release (API $apiLevel)"
+    else -> release
 }
