@@ -310,6 +310,83 @@ public class RevFox internal constructor(
     /** The attribution keyword. */
     public fun setKeyword(keyword: String?): Unit = setAttributeValues(mapOf(AttributeKey.KEYWORD to keyword))
 
+    /** The attribution creative. */
+    public fun setCreative(creative: String?): Unit = setAttributeValues(mapOf(AttributeKey.CREATIVE to creative))
+
+    // The customer's or install's ID in other tools, so their integrations can
+    // send purchase events to the right person. IDs of the install in
+    // attribution tools (Adjust, AppsFlyer, Firebase, ...) are kept on sign-out;
+    // IDs of the user in analytics and messaging tools belong to the customer.
+
+    /** The Adjust device ID (`Adjust.adid`). */
+    public fun setAdjustID(adjustID: String?): Unit = setAttributeValues(mapOf(AttributeKey.ADJUST_ID to adjustID))
+
+    /** The AppsFlyer ID (`AppsFlyerLib.getAppsFlyerUID`). */
+    public fun setAppsflyerID(appsflyerID: String?): Unit = setAttributeValues(mapOf(AttributeKey.APPSFLYER_ID to appsflyerID))
+
+    /** The Appstack ID. */
+    public fun setAppstackID(appstackID: String?): Unit = setAttributeValues(mapOf(AttributeKey.APPSTACK_ID to appstackID))
+
+    /** The Facebook SDK's anonymous ID (`AppEvents.anonymousID`). */
+    public fun setFBAnonymousID(fbAnonymousID: String?): Unit = setAttributeValues(mapOf(AttributeKey.FB_ANON_ID to fbAnonymousID))
+
+    /** The Firebase Analytics app instance ID. */
+    public fun setFirebaseAppInstanceID(firebaseAppInstanceID: String?): Unit = setAttributeValues(mapOf(AttributeKey.FIREBASE_APP_INSTANCE_ID to firebaseAppInstanceID))
+
+    /** The Kochava device ID. */
+    public fun setKochavaDeviceID(kochavaDeviceID: String?): Unit = setAttributeValues(mapOf(AttributeKey.KOCHAVA_DEVICE_ID to kochavaDeviceID))
+
+    /** The Singular device ID. */
+    public fun setSingularDeviceID(singularDeviceID: String?): Unit = setAttributeValues(mapOf(AttributeKey.SINGULAR_DEVICE_ID to singularDeviceID))
+
+    /** The Tenjin analytics installation ID. */
+    public fun setTenjinAnalyticsInstallationID(tenjinAnalyticsInstallationID: String?): Unit = setAttributeValues(mapOf(AttributeKey.TENJIN_ID to tenjinAnalyticsInstallationID))
+
+    /** The Airship channel ID. */
+    public fun setAirshipChannelID(airshipChannelID: String?): Unit = setAttributeValues(mapOf(AttributeKey.AIRSHIP_CHANNEL_ID to airshipChannelID))
+
+    /** The Amplitude device ID. */
+    public fun setAmplitudeDeviceID(amplitudeDeviceID: String?): Unit = setAttributeValues(mapOf(AttributeKey.AMPLITUDE_DEVICE_ID to amplitudeDeviceID))
+
+    /** The Amplitude user ID. */
+    public fun setAmplitudeUserID(amplitudeUserID: String?): Unit = setAttributeValues(mapOf(AttributeKey.AMPLITUDE_USER_ID to amplitudeUserID))
+
+    /** The Mixpanel distinct ID. */
+    public fun setMixpanelDistinctID(mixpanelDistinctID: String?): Unit = setAttributeValues(mapOf(AttributeKey.MIXPANEL_DISTINCT_ID to mixpanelDistinctID))
+
+    /** The mParticle ID (MPID). */
+    public fun setMparticleID(mparticleID: String?): Unit = setAttributeValues(mapOf(AttributeKey.MPARTICLE_ID to mparticleID))
+
+    /** The OneSignal ID. */
+    public fun setOnesignalID(onesignalID: String?): Unit = setAttributeValues(mapOf(AttributeKey.ONESIGNAL_ID to onesignalID))
+
+    /** The OneSignal external user ID. */
+    public fun setOnesignalUserID(onesignalUserID: String?): Unit = setAttributeValues(mapOf(AttributeKey.ONESIGNAL_USER_ID to onesignalUserID))
+
+    /** The CleverTap ID. */
+    public fun setCleverTapID(cleverTapID: String?): Unit = setAttributeValues(mapOf(AttributeKey.CLEVERTAP_ID to cleverTapID))
+
+    /** The PostHog distinct ID. */
+    public fun setPostHogUserID(postHogUserID: String?): Unit = setAttributeValues(mapOf(AttributeKey.POSTHOG_USER_ID to postHogUserID))
+
+    /** The Customer.io ID. */
+    public fun setCustomerioID(customerioID: String?): Unit = setAttributeValues(mapOf(AttributeKey.CUSTOMERIO_ID to customerioID))
+
+    /** The Iterable user ID. */
+    public fun setIterableUserID(iterableUserID: String?): Unit = setAttributeValues(mapOf(AttributeKey.ITERABLE_USER_ID to iterableUserID))
+
+    /** The Iterable campaign that led to the purchase. */
+    public fun setIterableCampaignID(iterableCampaignID: String?): Unit = setAttributeValues(mapOf(AttributeKey.ITERABLE_CAMPAIGN_ID to iterableCampaignID))
+
+    /** The Iterable template that led to the purchase. */
+    public fun setIterableTemplateID(iterableTemplateID: String?): Unit = setAttributeValues(mapOf(AttributeKey.ITERABLE_TEMPLATE_ID to iterableTemplateID))
+
+    /** The Braze user alias name; set with `setBrazeAliasLabel`. */
+    public fun setBrazeAliasName(brazeAliasName: String?): Unit = setAttributeValues(mapOf(AttributeKey.BRAZE_ALIAS_NAME to brazeAliasName))
+
+    /** The Braze user alias label; set with `setBrazeAliasName`. */
+    public fun setBrazeAliasLabel(brazeAliasLabel: String?): Unit = setAttributeValues(mapOf(AttributeKey.BRAZE_ALIAS_LABEL to brazeAliasLabel))
+
     /** `null` is stored as an empty string, which is how the backend clears a value. */
     private fun setAttributeValues(values: Map<String, String?>) {
         if (values.isEmpty()) return

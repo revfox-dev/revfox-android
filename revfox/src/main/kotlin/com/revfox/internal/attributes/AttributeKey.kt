@@ -32,11 +32,40 @@ internal object AttributeKey {
     const val AD_GROUP = "\$ad_group"
     const val AD = "\$ad"
     const val KEYWORD = "\$keyword"
+    const val CREATIVE = "\$creative"
+
+    // Identifiers in other tools, for their integrations.
+    const val ADJUST_ID = "\$adjust_id"
+    const val APPSFLYER_ID = "\$appsflyer_id"
+    const val APPSTACK_ID = "\$appstack_id"
+    const val FB_ANON_ID = "\$fb_anon_id"
+    const val FIREBASE_APP_INSTANCE_ID = "\$firebase_app_instance_id"
+    const val KOCHAVA_DEVICE_ID = "\$kochava_device_id"
+    const val SINGULAR_DEVICE_ID = "\$singular_device_id"
+    const val TENJIN_ID = "\$tenjin_id"
+    const val AIRSHIP_CHANNEL_ID = "\$airship_channel_id"
+    const val AMPLITUDE_DEVICE_ID = "\$amplitude_device_id"
+    const val AMPLITUDE_USER_ID = "\$amplitude_user_id"
+    const val MIXPANEL_DISTINCT_ID = "\$mixpanel_distinct_id"
+    const val MPARTICLE_ID = "\$mparticle_id"
+    const val ONESIGNAL_ID = "\$onesignal_id"
+    const val ONESIGNAL_USER_ID = "\$onesignal_user_id"
+    const val CLEVERTAP_ID = "\$clevertap_id"
+    const val POSTHOG_USER_ID = "\$posthog_user_id"
+    const val CUSTOMERIO_ID = "\$customerio_id"
+    const val ITERABLE_USER_ID = "\$iterable_user_id"
+    const val ITERABLE_CAMPAIGN_ID = "\$iterable_campaign_id"
+    const val ITERABLE_TEMPLATE_ID = "\$iterable_template_id"
+    const val BRAZE_ALIAS_NAME = "\$braze_alias_name"
+    const val BRAZE_ALIAS_LABEL = "\$braze_alias_label"
 
     /**
      * App-set keys that describe this install rather than the person using it,
      * so they survive sign-out. Every other app-set key — including all custom
      * ones — belongs to the customer it was set for.
      */
-    val DEVICE_SCOPED = setOf(PUSH_TOKEN, GAID, MEDIA_SOURCE, CAMPAIGN, AD_GROUP, AD, KEYWORD)
+    val DEVICE_SCOPED = setOf(
+        PUSH_TOKEN, GAID, MEDIA_SOURCE, CAMPAIGN, AD_GROUP, AD, KEYWORD, CREATIVE,
+        ADJUST_ID, APPSFLYER_ID, APPSTACK_ID, FB_ANON_ID, FIREBASE_APP_INSTANCE_ID, KOCHAVA_DEVICE_ID, SINGULAR_DEVICE_ID, TENJIN_ID, AIRSHIP_CHANNEL_ID, AMPLITUDE_DEVICE_ID,
+    )
 }
