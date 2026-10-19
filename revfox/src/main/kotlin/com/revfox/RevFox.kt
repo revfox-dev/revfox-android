@@ -9,6 +9,7 @@ import com.revfox.internal.androidDependencies
 import com.revfox.internal.attributes.AttributeKey
 import com.revfox.internal.attributes.AttributeStore
 import com.revfox.internal.attributes.PreferencesAttributeStore
+import com.revfox.internal.attributes.readGoogleAdvertisingId
 import com.revfox.internal.billing.StoreProductType
 import com.revfox.internal.billing.StorePurchase
 import com.revfox.internal.billing.StorePurchaseFlowResult
@@ -110,6 +111,7 @@ public class RevFox internal constructor(
         if (isInitialized) throw alreadyInitialized()
         configuration.validate()
 
+        appContext = context.applicationContext
         val dependencies = dependencyFactory.create(context.applicationContext, configuration, scope)
         val components = Components(dependencies, configuration, ::currentContext, ::apply)
 
@@ -141,6 +143,7 @@ public class RevFox internal constructor(
         syncCustomer(transition)
         startObservingTransactions(components)
         dependencies.foreground.observe { refreshCustomer() }
+        if (collectIdentifiersOnInitialize) collectDeviceIdentifiers()
     }
 
     public val isInitialized: Boolean
@@ -289,6 +292,46 @@ public class RevFox internal constructor(
     public fun setPushToken(token: String?): Unit = setAttributeValues(mapOf(AttributeKey.PUSH_TOKEN to token))
 
     /**
+     * Sends the device's identifiers, so the customer can be matched with
+     * attribution and ad tools: the IP address the app connects from as
+     * `$ip`, the device model, OS version and manufacturer (from then on, at
+     * every launch), and the Google advertising ID as `$gaid`, read from
+     * Google's ads identifier library when the app includes it
+     * (`com.google.android.gms:play-services-ads-identifier`, which also adds
+     * the `AD_ID` permission) and the user has not opted out of ad
+     * personalization. Can be called before [initialize].
+     */
+    public fun collectDeviceIdentifiers() {
+        val components = synchronized(lock) { components }
+        val context = appContext
+        if (components == null || context == null) {
+            collectIdentifiersOnInitialize = true
+            return
+        }
+        components.dependencies.store.write(StorageKeys.DEVICE_IDENTIFIERS_COLLECTED, "true")
+        val reader = advertisingIdReader
+        scope.launch {
+            // The backend fills in the address the request comes from.
+            val values = mutableMapOf<String, String?>(AttributeKey.IP to "true")
+            reader(context)?.let { gaid -> values[AttributeKey.GAID] = gaid }
+            setAttributeValues(values)
+        }
+    }
+
+    /**
+     * Whether setting an install's ID in an attribution tool, such as
+     * [setAdjustID] or [setAppsflyerID], also sends the advertising ID, as
+     * [collectDeviceIdentifiers] does. Those tools match purchases to installs
+     * by device ID. On by default.
+     */
+    @Volatile
+    public var automaticDeviceIdentifierCollectionEnabled: Boolean = true
+
+    private fun collectDeviceIdentifiersAutomatically() {
+        if (automaticDeviceIdentifierCollectionEnabled) collectDeviceIdentifiers()
+    }
+
+    /**
      * The Google advertising id. Only set this when the user has not opted out
      * of ad personalization.
      */
@@ -319,34 +362,64 @@ public class RevFox internal constructor(
     // IDs of the user in analytics and messaging tools belong to the customer.
 
     /** The Adjust device ID (`Adjust.adid`). */
-    public fun setAdjustID(adjustID: String?): Unit = setAttributeValues(mapOf(AttributeKey.ADJUST_ID to adjustID))
+    public fun setAdjustID(adjustID: String?) {
+        collectDeviceIdentifiersAutomatically()
+        setAttributeValues(mapOf(AttributeKey.ADJUST_ID to adjustID))
+    }
 
     /** The AppsFlyer ID (`AppsFlyerLib.getAppsFlyerUID`). */
-    public fun setAppsflyerID(appsflyerID: String?): Unit = setAttributeValues(mapOf(AttributeKey.APPSFLYER_ID to appsflyerID))
+    public fun setAppsflyerID(appsflyerID: String?) {
+        collectDeviceIdentifiersAutomatically()
+        setAttributeValues(mapOf(AttributeKey.APPSFLYER_ID to appsflyerID))
+    }
 
     /** The Appstack ID. */
-    public fun setAppstackID(appstackID: String?): Unit = setAttributeValues(mapOf(AttributeKey.APPSTACK_ID to appstackID))
+    public fun setAppstackID(appstackID: String?) {
+        collectDeviceIdentifiersAutomatically()
+        setAttributeValues(mapOf(AttributeKey.APPSTACK_ID to appstackID))
+    }
 
     /** The Facebook SDK's anonymous ID (`AppEvents.anonymousID`). */
-    public fun setFBAnonymousID(fbAnonymousID: String?): Unit = setAttributeValues(mapOf(AttributeKey.FB_ANON_ID to fbAnonymousID))
+    public fun setFBAnonymousID(fbAnonymousID: String?) {
+        collectDeviceIdentifiersAutomatically()
+        setAttributeValues(mapOf(AttributeKey.FB_ANON_ID to fbAnonymousID))
+    }
 
     /** The Firebase Analytics app instance ID. */
-    public fun setFirebaseAppInstanceID(firebaseAppInstanceID: String?): Unit = setAttributeValues(mapOf(AttributeKey.FIREBASE_APP_INSTANCE_ID to firebaseAppInstanceID))
+    public fun setFirebaseAppInstanceID(firebaseAppInstanceID: String?) {
+        collectDeviceIdentifiersAutomatically()
+        setAttributeValues(mapOf(AttributeKey.FIREBASE_APP_INSTANCE_ID to firebaseAppInstanceID))
+    }
 
     /** The Kochava device ID. */
-    public fun setKochavaDeviceID(kochavaDeviceID: String?): Unit = setAttributeValues(mapOf(AttributeKey.KOCHAVA_DEVICE_ID to kochavaDeviceID))
+    public fun setKochavaDeviceID(kochavaDeviceID: String?) {
+        collectDeviceIdentifiersAutomatically()
+        setAttributeValues(mapOf(AttributeKey.KOCHAVA_DEVICE_ID to kochavaDeviceID))
+    }
 
     /** The Singular device ID. */
-    public fun setSingularDeviceID(singularDeviceID: String?): Unit = setAttributeValues(mapOf(AttributeKey.SINGULAR_DEVICE_ID to singularDeviceID))
+    public fun setSingularDeviceID(singularDeviceID: String?) {
+        collectDeviceIdentifiersAutomatically()
+        setAttributeValues(mapOf(AttributeKey.SINGULAR_DEVICE_ID to singularDeviceID))
+    }
 
     /** The Tenjin analytics installation ID. */
-    public fun setTenjinAnalyticsInstallationID(tenjinAnalyticsInstallationID: String?): Unit = setAttributeValues(mapOf(AttributeKey.TENJIN_ID to tenjinAnalyticsInstallationID))
+    public fun setTenjinAnalyticsInstallationID(tenjinAnalyticsInstallationID: String?) {
+        collectDeviceIdentifiersAutomatically()
+        setAttributeValues(mapOf(AttributeKey.TENJIN_ID to tenjinAnalyticsInstallationID))
+    }
 
     /** The Airship channel ID. */
-    public fun setAirshipChannelID(airshipChannelID: String?): Unit = setAttributeValues(mapOf(AttributeKey.AIRSHIP_CHANNEL_ID to airshipChannelID))
+    public fun setAirshipChannelID(airshipChannelID: String?) {
+        collectDeviceIdentifiersAutomatically()
+        setAttributeValues(mapOf(AttributeKey.AIRSHIP_CHANNEL_ID to airshipChannelID))
+    }
 
     /** The Amplitude device ID. */
-    public fun setAmplitudeDeviceID(amplitudeDeviceID: String?): Unit = setAttributeValues(mapOf(AttributeKey.AMPLITUDE_DEVICE_ID to amplitudeDeviceID))
+    public fun setAmplitudeDeviceID(amplitudeDeviceID: String?) {
+        collectDeviceIdentifiersAutomatically()
+        setAttributeValues(mapOf(AttributeKey.AMPLITUDE_DEVICE_ID to amplitudeDeviceID))
+    }
 
     /** The Amplitude user ID. */
     public fun setAmplitudeUserID(amplitudeUserID: String?): Unit = setAttributeValues(mapOf(AttributeKey.AMPLITUDE_USER_ID to amplitudeUserID))
@@ -736,6 +809,11 @@ public class RevFox internal constructor(
     private var components: Components? = null
     private var identity: Identity? = null
     private val earlyAttributes = linkedMapOf<String, String>()
+    @Volatile private var appContext: Context? = null
+    @Volatile private var collectIdentifiersOnInitialize = false
+
+    /** Reads the Google advertising ID; replaced in tests. */
+    internal var advertisingIdReader: (Context) -> String? = ::readGoogleAdvertisingId
     private var isSyncingAttributes = false
     private var attributeSyncQueued = false
 
@@ -813,7 +891,9 @@ public class RevFox internal constructor(
     /** The attributes the backend has not yet accepted for this customer. */
     private suspend fun pendingAttributes(transition: Transition, components: Components): Map<String, String> {
         val identity = transition.identity
-        val collected = components.dependencies.deviceAttributes.collect() +
+        val optedIn = components.dependencies.store.read(StorageKeys.DEVICE_IDENTIFIERS_COLLECTED) != null
+        val collected = components.dependencies.deviceAttributes.collect()
+            .filterKeys { optedIn || it !in AttributeKey.DEVICE_DETAILS } +
             (AttributeKey.ANONYMOUS to identity.isAnonymous.toString())
         return components.attributeStore.pending(collected, identity.id, transition.previousId)
     }

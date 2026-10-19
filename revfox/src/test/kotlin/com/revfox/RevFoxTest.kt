@@ -389,3 +389,98 @@ class PurchaseTest {
         assertEquals(listOf("pro"), revFox.currentCustomer!!.benefits)
     }
 }
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class DeviceIdentifiersTest {
+
+    /** Everything sent after launch, merged. */
+    private fun Harness.sentAfterLaunch(): Map<String, String> =
+        backend.customerCalls.drop(1).fold(emptyMap()) { merged, call -> merged + call.attributes.orEmpty() }
+
+    @Test fun collectingSendsTheAdvertisingId() = runTest {
+        val h = Harness()
+        val revFox = launched(h)
+        revFox.advertisingIdReader = { "gaid-1" }
+        revFox.collectDeviceIdentifiers()
+        runCurrent()
+        assertEquals("gaid-1", h.sentAfterLaunch()["\$gaid"])
+    }
+
+    @Test fun nothingIsSentWithoutAnAdvertisingId() = runTest {
+        val h = Harness()
+        val revFox = launched(h)
+        revFox.advertisingIdReader = { null }
+        revFox.collectDeviceIdentifiers()
+        runCurrent()
+        assertNull(h.sentAfterLaunch()["\$gaid"])
+    }
+
+    @Test fun collectingBeforeInitializeWaitsForIt() = runTest {
+        val h = Harness()
+        val revFox = h.revFox(backgroundScope)
+        revFox.advertisingIdReader = { "gaid-2" }
+        revFox.collectDeviceIdentifiers()
+        revFox.initialize(testContext, configuration())
+        runCurrent()
+        val sent = h.backend.customerCalls.fold(emptyMap<String, String>()) { merged, call -> merged + call.attributes.orEmpty() }
+        assertEquals("gaid-2", sent["\$gaid"])
+    }
+
+    @Test fun attributionIdAlsoSendsTheAdvertisingId() = runTest {
+        val h = Harness()
+        val revFox = launched(h)
+        revFox.advertisingIdReader = { "gaid-3" }
+        revFox.setAdjustID("adjust-1")
+        runCurrent()
+        val sent = h.sentAfterLaunch()
+        assertEquals("adjust-1", sent["\$adjust_id"])
+        assertEquals("gaid-3", sent["\$gaid"])
+    }
+
+    @Test fun automaticCollectionCanBeTurnedOff() = runTest {
+        val h = Harness()
+        val revFox = launched(h)
+        revFox.advertisingIdReader = { "gaid-4" }
+        revFox.automaticDeviceIdentifierCollectionEnabled = false
+        revFox.setAppsflyerID("af-1")
+        runCurrent()
+        val sent = h.sentAfterLaunch()
+        assertEquals("af-1", sent["\$appsflyer_id"])
+        assertNull(sent["\$gaid"])
+    }
+
+    @Test fun userIdsDoNotSendTheAdvertisingId() = runTest {
+        val h = Harness()
+        val revFox = launched(h)
+        revFox.advertisingIdReader = { "gaid-5" }
+        revFox.setAmplitudeUserID("amp-1")
+        runCurrent()
+        val sent = h.sentAfterLaunch()
+        assertEquals("amp-1", sent["\$amplitude_user_id"])
+        assertNull(sent["\$gaid"])
+    }
+}
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class DeviceDetailsOptInTest {
+
+    @Test fun deviceDetailsAndIpAreOnlySentAfterOptingIn() = runTest {
+        val h = Harness()
+        h.deviceAttributes = mapOf("\$platform" to "android", "\$device_model" to "Pixel 9", "\$os_version" to "14 (API 34)")
+        val revFox = h.revFox(backgroundScope)
+        revFox.initialize(testContext, configuration())
+        runCurrent()
+        val launch = h.backend.customerCalls.first().attributes!!
+        assertNull(launch["\$device_model"])
+        assertNull(launch["\$os_version"])
+        assertNull(launch["\$ip"])
+
+        revFox.advertisingIdReader = { null }
+        revFox.collectDeviceIdentifiers()
+        runCurrent()
+        val sent = h.backend.customerCalls.drop(1).fold(emptyMap<String, String>()) { merged, call -> merged + call.attributes.orEmpty() }
+        assertEquals("true", sent["\$ip"])
+        assertEquals("Pixel 9", sent["\$device_model"])
+        assertEquals("14 (API 34)", sent["\$os_version"])
+    }
+}

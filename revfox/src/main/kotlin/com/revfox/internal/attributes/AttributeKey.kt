@@ -20,6 +20,10 @@ internal object AttributeKey {
     const val TIMEZONE = "\$timezone"
     const val STOREFRONT = "\$storefront"
     const val INSTALL_SOURCE = "\$install_source"
+    const val IP = "\$ip"
+
+    /** Sent once the app opts in with `collectDeviceIdentifiers()`; the others above are always sent. */
+    val DEVICE_DETAILS = setOf(DEVICE_MODEL, OS_VERSION, DEVICE_MANUFACTURER)
 
     // Handed over by the app. The SDK never collects these itself.
     const val PUSH_TOKEN = "\$push_token"
@@ -65,7 +69,7 @@ internal object AttributeKey {
      * ones — belongs to the customer it was set for.
      */
     val DEVICE_SCOPED = setOf(
-        PUSH_TOKEN, GAID, MEDIA_SOURCE, CAMPAIGN, AD_GROUP, AD, KEYWORD, CREATIVE,
+        PUSH_TOKEN, GAID, IP, MEDIA_SOURCE, CAMPAIGN, AD_GROUP, AD, KEYWORD, CREATIVE,
         ADJUST_ID, APPSFLYER_ID, APPSTACK_ID, FB_ANON_ID, FIREBASE_APP_INSTANCE_ID, KOCHAVA_DEVICE_ID, SINGULAR_DEVICE_ID, TENJIN_ID, AIRSHIP_CHANNEL_ID, AMPLITUDE_DEVICE_ID,
     )
 }

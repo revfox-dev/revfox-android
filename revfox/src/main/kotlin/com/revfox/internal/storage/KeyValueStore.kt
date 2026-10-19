@@ -44,6 +44,9 @@ internal object StorageKeys {
     const val TRANSACTION_LEDGER = "revfox.transactionLedger"
     const val ATTRIBUTES = "revfox.attributes"
 
+    /** Set once the app opted in with `collectDeviceIdentifiers()`; device details are only sent after. */
+    const val DEVICE_IDENTIFIERS_COLLECTED = "revfox.deviceIdentifiersCollected"
+
     /** The anonymous id whose purchases still have to follow a sign-in. */
     const val CARRY_OVER_FROM = "revfox.carryOverFrom"
 }

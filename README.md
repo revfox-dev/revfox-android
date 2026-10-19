@@ -121,6 +121,29 @@ RevFox.shared.submitTransaction(purchase)
 
 RevFox then never acknowledges or consumes anything; that stays your code's job.
 
+## Privacy
+
+For Google Play's Data safety form: the SDK always sends purchase history (Financial info → Purchase
+history), the customer ID (Personal info → User IDs) and app details such as app version and locale
+(App info and performance → Other), to your RevFox backend over HTTPS, for app functionality. The
+device model and OS version, and the IP address the app connects from, are only collected after
+`collectDeviceIdentifiers()`.
+
+Data you hand over with setters is yours to declare:
+
+| Setter | Data safety category |
+|---|---|
+| `setEmail` | Personal info → Email address |
+| `setDisplayName` | Personal info → Name |
+| `setPhoneNumber` | Personal info → Phone number |
+| `setPushToken` | Device or other IDs |
+| `setAdvertisingIdentifier` (GAID) | Device or other IDs; needs the `AD_ID` permission in your app |
+| `collectDeviceIdentifiers()` | Device or other IDs: reads the Google advertising ID when your app includes `com.google.android.gms:play-services-ads-identifier` (which adds `AD_ID`) and the user has not opted out of ad personalization |
+| An attribution tool's install ID (`setAdjustID`, `setAppsflyerID`, …) | Also collects the advertising ID as above, unless `automaticDeviceIdentifierCollectionEnabled` is `false` |
+| `setMediaSource`, `setCampaign`, `setAdGroup`, `setAd`, `setKeyword`, `setCreative` | App activity → Other actions |
+| Integration IDs (`setAdjustID`, `setAppsflyerID`, `setAmplitudeUserID`, …) | Device or other IDs |
+| `setAttributes` | whatever the custom values are |
+
 ## Documentation
 
 A documentation site covering configuration, observer mode, identity, restoring purchases
@@ -131,4 +154,6 @@ Questions and bug reports are welcome in [GitHub issues](https://github.com/Reve
 
 ## License
 
-MIT. See [LICENSE](LICENSE).
+MIT, copyright (c) 2026 The RevFox Authors, listed in [AUTHORS](AUTHORS). See [LICENSE](LICENSE).
+
+Contributions are welcome under the MIT license; see [CONTRIBUTING.md](CONTRIBUTING.md).
