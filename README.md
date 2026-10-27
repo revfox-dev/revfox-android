@@ -21,7 +21,7 @@ and a stream of customer updates, and you build whatever screen you want on top.
 
 - Android 6.0 (API 23)+
 - Kotlin 2.x
-- A running [RevFox backend](https://github.com/RevenueFox/revfox) with Play service account credentials configured
+- A running [RevFox backend](https://github.com/revfox-dev/revfox) with Play service account credentials configured
 
 ## Installation
 
@@ -37,7 +37,7 @@ dependencyResolutionManagement {
 
 // build.gradle.kts
 dependencies {
-    implementation("com.github.RevenueFox:revfox-android:0.1.0")
+    implementation("com.github.revfox-dev:revfox-android:0.1.0")
 }
 ```
 
@@ -150,7 +150,7 @@ The full guide, covering configuration, purchases, identity, restoring, observer
 attributes and errors, is at [revfox.dev/docs-android.html](https://revfox.dev/docs-android.html). The
 [RevFox docs](https://revfox.dev/docs.html) cover the server, webhooks and the server API.
 
-Questions and bug reports are welcome in [GitHub issues](https://github.com/RevenueFox/revfox-android/issues).
+Questions and bug reports are welcome in [GitHub issues](https://github.com/revfox-dev/revfox-android/issues).
 
 ## License
 

@@ -70,7 +70,7 @@ publishing {
             pom {
                 name.set("RevFox")
                 description.set("Open-source in-app purchase and subscription infrastructure for Android.")
-                url.set("https://github.com/RevenueFox/revfox-android")
+                url.set("https://github.com/revfox-dev/revfox-android")
                 licenses {
                     license {
                         name.set("MIT")
