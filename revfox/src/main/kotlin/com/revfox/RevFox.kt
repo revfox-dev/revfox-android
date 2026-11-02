@@ -6,7 +6,6 @@ import com.android.billingclient.api.Purchase
 import com.revfox.internal.DependencyFactory
 import com.revfox.internal.RevFoxEngine
 import com.revfox.internal.androidDependencies
-import com.revfox.internal.attributes.AttributeKey
 import com.revfox.internal.attributes.readGoogleAdvertisingId
 import com.revfox.internal.log
 import com.revfox.internal.networking.notInitialized
@@ -26,19 +25,7 @@ import kotlinx.coroutines.flow.asStateFlow
  * RevFox.initialize(context, RevFoxConfiguration(apiKey, baseUrl))
  * ```
  *
- * Attributes describe a customer on the dashboard. RevFox reports the device,
- * app and locale on its own; everything personal comes from the attribute
- * setters and is never collected without them. Values are saved straight away
- * and sent with the next customer sync, which starts immediately once RevFox
- * is initialized. Nothing is lost offline — unsent values go out on a later
- * launch or foreground. They can be set before [initialize].
- *
- * Passing `null` to a setter clears the value. Personal values — email, name,
- * phone number, custom attributes, and the customer's IDs in analytics and
- * messaging tools — belong to the current customer and are dropped when
- * [clearCustomer] signs them out or [setCustomer] switches to someone else.
- * Push token, advertising and attribution values, including the install's IDs
- * in attribution tools, describe the install and are kept.
+ * Describe the customer with [attributes].
  */
 public object RevFox {
     private val lock = Any()
@@ -56,8 +43,8 @@ public object RevFox {
     @Volatile
     private var ioDispatcher: CoroutineDispatcher = Dispatchers.IO.limitedParallelism(1)
 
-    private val earlyAttributes = linkedMapOf<String, String>()
-    private var collectIdentifiersOnInitialize = false
+    public val attributes: RevFoxAttributes = RevFoxAttributes(lock) { engine }
+
     private val customerState = MutableStateFlow<RevFoxCustomer?>(null)
 
     @Volatile
@@ -116,19 +103,18 @@ public object RevFox {
 
         val engine = synchronized(lock) {
             if (engine != null) throw alreadyInitialized()
+            val pending = attributes.takePending()
             RevFoxEngine(
                 dependencies = dependencies,
                 configuration = configuration,
                 scope = scope,
                 ioDispatcher = ioDispatcher,
-                earlyAttributes = earlyAttributes.toMap(),
-                collectDeviceIdentifiers = collectIdentifiersOnInitialize,
+                earlyAttributes = pending.values,
+                collectDeviceIdentifiers = pending.collectDeviceIdentifiers,
                 customerState = customerState,
                 readAdvertisingId = { advertisingIdReader(appContext) },
             ).also {
                 engine = it
-                earlyAttributes.clear()
-                collectIdentifiersOnInitialize = false
             }
         }
         engine.start()
@@ -180,200 +166,6 @@ public object RevFox {
      * @throws RevFoxException if nobody is signed in.
      */
     public fun clearCustomer(): Unit = requireEngine().clearCustomer()
-
-    /**
-     * Sets custom attributes. Keys starting with `$` are reserved for RevFox
-     * and are ignored; use the dedicated setters for those.
-     */
-    public fun setAttributes(attributes: Map<String, String?>) {
-        val accepted = attributes.filterKeys { key ->
-            val reserved = key.startsWith(AttributeKey.RESERVED_PREFIX)
-            if (reserved) log.warn { "ignoring reserved attribute key $key" }
-            !reserved
-        }
-        setAttributeValues(accepted)
-    }
-
-    public fun setEmail(email: String?): Unit = setAttributeValues(mapOf(AttributeKey.EMAIL to email))
-
-    /** The name shown as the customer's profile title. */
-    public fun setDisplayName(displayName: String?): Unit =
-        setAttributeValues(mapOf(AttributeKey.DISPLAY_NAME to displayName))
-
-    /** In E.164 format, such as `+905551234567`. */
-    public fun setPhoneNumber(phoneNumber: String?): Unit =
-        setAttributeValues(mapOf(AttributeKey.PHONE_NUMBER to phoneNumber))
-
-    /** The Firebase Cloud Messaging registration token. */
-    public fun setPushToken(token: String?): Unit = setAttributeValues(mapOf(AttributeKey.PUSH_TOKEN to token))
-
-    /**
-     * Sends the device's identifiers, so the customer can be matched with
-     * attribution and ad tools: the IP address the app connects from as
-     * `$ip`, the device model, OS version and manufacturer (from then on, at
-     * every launch), and the Google advertising ID as `$gaid`, read from
-     * Google's ads identifier library when the app includes it
-     * (`com.google.android.gms:play-services-ads-identifier`, which also adds
-     * the `AD_ID` permission) and the user has not opted out of ad
-     * personalization. Can be called before [initialize].
-     */
-    public fun collectDeviceIdentifiers() {
-        val engine = synchronized(lock) {
-            engine ?: run {
-                collectIdentifiersOnInitialize = true
-                return
-            }
-        }
-        engine.collectDeviceIdentifiers()
-    }
-
-    /**
-     * Whether setting an install's ID in an attribution tool, such as
-     * [setAdjustID] or [setAppsflyerID], also sends the advertising ID, as
-     * [collectDeviceIdentifiers] does. Those tools match purchases to installs
-     * by device ID. On by default.
-     */
-    @Volatile
-    public var automaticDeviceIdentifierCollectionEnabled: Boolean = true
-
-    private fun collectDeviceIdentifiersAutomatically() {
-        if (automaticDeviceIdentifierCollectionEnabled) collectDeviceIdentifiers()
-    }
-
-    /**
-     * The Google advertising id. Only set this when the user has not opted out
-     * of ad personalization.
-     */
-    public fun setAdvertisingIdentifier(gaid: String?): Unit =
-        setAttributeValues(mapOf(AttributeKey.GAID to gaid))
-
-    /** The attribution network or channel, for example from AppsFlyer or Adjust. */
-    public fun setMediaSource(mediaSource: String?): Unit =
-        setAttributeValues(mapOf(AttributeKey.MEDIA_SOURCE to mediaSource))
-
-    public fun setCampaign(campaign: String?): Unit = setAttributeValues(mapOf(AttributeKey.CAMPAIGN to campaign))
-
-    /** The attribution ad group or ad set. */
-    public fun setAdGroup(adGroup: String?): Unit = setAttributeValues(mapOf(AttributeKey.AD_GROUP to adGroup))
-
-    /** The attribution ad or creative. */
-    public fun setAd(ad: String?): Unit = setAttributeValues(mapOf(AttributeKey.AD to ad))
-
-    /** The attribution keyword. */
-    public fun setKeyword(keyword: String?): Unit = setAttributeValues(mapOf(AttributeKey.KEYWORD to keyword))
-
-    /** The attribution creative. */
-    public fun setCreative(creative: String?): Unit = setAttributeValues(mapOf(AttributeKey.CREATIVE to creative))
-
-    /** The Adjust device ID (`Adjust.adid`). */
-    public fun setAdjustID(adjustID: String?) {
-        collectDeviceIdentifiersAutomatically()
-        setAttributeValues(mapOf(AttributeKey.ADJUST_ID to adjustID))
-    }
-
-    /** The AppsFlyer ID (`AppsFlyerLib.getAppsFlyerUID`). */
-    public fun setAppsflyerID(appsflyerID: String?) {
-        collectDeviceIdentifiersAutomatically()
-        setAttributeValues(mapOf(AttributeKey.APPSFLYER_ID to appsflyerID))
-    }
-
-    /** The Appstack ID. */
-    public fun setAppstackID(appstackID: String?) {
-        collectDeviceIdentifiersAutomatically()
-        setAttributeValues(mapOf(AttributeKey.APPSTACK_ID to appstackID))
-    }
-
-    /** The Facebook SDK's anonymous ID (`AppEvents.anonymousID`). */
-    public fun setFBAnonymousID(fbAnonymousID: String?) {
-        collectDeviceIdentifiersAutomatically()
-        setAttributeValues(mapOf(AttributeKey.FB_ANON_ID to fbAnonymousID))
-    }
-
-    /** The Firebase Analytics app instance ID. */
-    public fun setFirebaseAppInstanceID(firebaseAppInstanceID: String?) {
-        collectDeviceIdentifiersAutomatically()
-        setAttributeValues(mapOf(AttributeKey.FIREBASE_APP_INSTANCE_ID to firebaseAppInstanceID))
-    }
-
-    /** The Kochava device ID. */
-    public fun setKochavaDeviceID(kochavaDeviceID: String?) {
-        collectDeviceIdentifiersAutomatically()
-        setAttributeValues(mapOf(AttributeKey.KOCHAVA_DEVICE_ID to kochavaDeviceID))
-    }
-
-    /** The Singular device ID. */
-    public fun setSingularDeviceID(singularDeviceID: String?) {
-        collectDeviceIdentifiersAutomatically()
-        setAttributeValues(mapOf(AttributeKey.SINGULAR_DEVICE_ID to singularDeviceID))
-    }
-
-    /** The Tenjin analytics installation ID. */
-    public fun setTenjinAnalyticsInstallationID(tenjinAnalyticsInstallationID: String?) {
-        collectDeviceIdentifiersAutomatically()
-        setAttributeValues(mapOf(AttributeKey.TENJIN_ID to tenjinAnalyticsInstallationID))
-    }
-
-    /** The Airship channel ID. */
-    public fun setAirshipChannelID(airshipChannelID: String?) {
-        collectDeviceIdentifiersAutomatically()
-        setAttributeValues(mapOf(AttributeKey.AIRSHIP_CHANNEL_ID to airshipChannelID))
-    }
-
-    /** The Amplitude device ID. */
-    public fun setAmplitudeDeviceID(amplitudeDeviceID: String?) {
-        collectDeviceIdentifiersAutomatically()
-        setAttributeValues(mapOf(AttributeKey.AMPLITUDE_DEVICE_ID to amplitudeDeviceID))
-    }
-
-    /** The Amplitude user ID. */
-    public fun setAmplitudeUserID(amplitudeUserID: String?): Unit = setAttributeValues(mapOf(AttributeKey.AMPLITUDE_USER_ID to amplitudeUserID))
-
-    /** The Mixpanel distinct ID. */
-    public fun setMixpanelDistinctID(mixpanelDistinctID: String?): Unit = setAttributeValues(mapOf(AttributeKey.MIXPANEL_DISTINCT_ID to mixpanelDistinctID))
-
-    /** The mParticle ID (MPID). */
-    public fun setMparticleID(mparticleID: String?): Unit = setAttributeValues(mapOf(AttributeKey.MPARTICLE_ID to mparticleID))
-
-    /** The OneSignal ID. */
-    public fun setOnesignalID(onesignalID: String?): Unit = setAttributeValues(mapOf(AttributeKey.ONESIGNAL_ID to onesignalID))
-
-    /** The OneSignal external user ID. */
-    public fun setOnesignalUserID(onesignalUserID: String?): Unit = setAttributeValues(mapOf(AttributeKey.ONESIGNAL_USER_ID to onesignalUserID))
-
-    /** The CleverTap ID. */
-    public fun setCleverTapID(cleverTapID: String?): Unit = setAttributeValues(mapOf(AttributeKey.CLEVERTAP_ID to cleverTapID))
-
-    /** The PostHog distinct ID. */
-    public fun setPostHogUserID(postHogUserID: String?): Unit = setAttributeValues(mapOf(AttributeKey.POSTHOG_USER_ID to postHogUserID))
-
-    /** The Customer.io ID. */
-    public fun setCustomerioID(customerioID: String?): Unit = setAttributeValues(mapOf(AttributeKey.CUSTOMERIO_ID to customerioID))
-
-    /** The Iterable user ID. */
-    public fun setIterableUserID(iterableUserID: String?): Unit = setAttributeValues(mapOf(AttributeKey.ITERABLE_USER_ID to iterableUserID))
-
-    /** The Iterable campaign that led to the purchase. */
-    public fun setIterableCampaignID(iterableCampaignID: String?): Unit = setAttributeValues(mapOf(AttributeKey.ITERABLE_CAMPAIGN_ID to iterableCampaignID))
-
-    /** The Iterable template that led to the purchase. */
-    public fun setIterableTemplateID(iterableTemplateID: String?): Unit = setAttributeValues(mapOf(AttributeKey.ITERABLE_TEMPLATE_ID to iterableTemplateID))
-
-    /** The Braze user alias name; set with `setBrazeAliasLabel`. */
-    public fun setBrazeAliasName(brazeAliasName: String?): Unit = setAttributeValues(mapOf(AttributeKey.BRAZE_ALIAS_NAME to brazeAliasName))
-
-    /** The Braze user alias label; set with `setBrazeAliasName`. */
-    public fun setBrazeAliasLabel(brazeAliasLabel: String?): Unit = setAttributeValues(mapOf(AttributeKey.BRAZE_ALIAS_LABEL to brazeAliasLabel))
-
-    private fun setAttributeValues(values: Map<String, String?>) {
-        if (values.isEmpty()) return
-        val engine = synchronized(lock) {
-            engine ?: run {
-                values.forEach { (key, value) -> earlyAttributes[key] = value.orEmpty() }
-                return
-            }
-        }
-        engine.setAttributeValues(values)
-    }
 
     /**
      * Resolves a package configured on the RevFox dashboard into the products
@@ -465,12 +257,10 @@ public object RevFox {
             dependencyFactory = factory
             this.scope = scope
             this.ioDispatcher = ioDispatcher
-            earlyAttributes.clear()
-            collectIdentifiersOnInitialize = false
+            attributes.reset()
             customerState.value = null
             platformInfo = null
             advertisingIdReader = ::readGoogleAdvertisingId
-            automaticDeviceIdentifierCollectionEnabled = true
         }
     }
 

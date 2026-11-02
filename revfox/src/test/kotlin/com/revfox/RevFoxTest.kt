@@ -1,6 +1,7 @@
 package com.revfox
 
 import android.app.Activity
+import com.revfox.internal.attributes.AttributeKey
 import com.revfox.internal.billing.StorePurchaseFlowResult
 import com.revfox.internal.storage.StorageKeys
 import kotlinx.coroutines.CoroutineStart
@@ -253,7 +254,7 @@ class AttributesTest {
     @Test fun valuesSetBeforeInitializeAreSent() = runTest {
         val h = Harness()
         h.reset(backgroundScope)
-        RevFox.setEmail("ada@example.com")
+        RevFox.attributes.setEmail("ada@example.com")
         RevFox.initialize(testContext, configuration())
         runCurrent()
         assertEquals("ada@example.com", h.backend.customerCalls.single().attributes!!["\$email"])
@@ -262,7 +263,7 @@ class AttributesTest {
     @Test fun setterSendsOnlyTheChange() = runTest {
         val h = Harness()
         launched(h)
-        RevFox.setAttributes(mapOf("plan" to "team", "\$email" to "ignored"))
+        RevFox.attributes.set(mapOf("plan" to "team", "\$email" to "ignored"))
         runCurrent()
         assertEquals(mapOf("plan" to "team"), h.backend.customerCalls.last().attributes)
     }
@@ -270,9 +271,9 @@ class AttributesTest {
     @Test fun nullClearsTheValue() = runTest {
         val h = Harness()
         launched(h)
-        RevFox.setDisplayName("Ada")
+        RevFox.attributes.setDisplayName("Ada")
         runCurrent()
-        RevFox.setDisplayName(null)
+        RevFox.attributes.setDisplayName(null)
         runCurrent()
         assertEquals("", h.backend.customerCalls.last().attributes!!["\$display_name"])
     }
@@ -281,7 +282,7 @@ class AttributesTest {
         val h = Harness()
         launched(h)
         h.backend.customerHandler = { throw IOException() }
-        RevFox.setPhoneNumber("+905551234567")
+        RevFox.attributes.setPhoneNumber("+905551234567")
         runCurrent()
         h.backend.customerHandler = { customerResponse(it.customerId) }
         h.foreground.enterForeground()
@@ -292,11 +293,11 @@ class AttributesTest {
     @Test fun signOutDropsPersonalValuesButKeepsDeviceOnes() = runTest {
         val h = Harness()
         launched(h, configuration(customerId = "alice"))
-        RevFox.setEmail("ada@example.com")
-        RevFox.setPushToken("fcm-token")
+        RevFox.attributes.setEmail("ada@example.com")
+        RevFox.attributes.setPushToken("fcm-token")
         runCurrent()
         RevFox.clearCustomer()
-        RevFox.setCampaign("spring")
+        RevFox.attributes.setCampaign("spring")
         runCurrent()
         val sent = h.backend.customerCalls.last().attributes!!
         assertEquals("fcm-token", sent["\$push_token"])
@@ -307,7 +308,7 @@ class AttributesTest {
         val h = Harness()
         h.launch(backgroundScope, configuration())
         val writesBefore = h.store.writeCount
-        RevFox.setEmail("a@b.c")
+        RevFox.attributes.setEmail("a@b.c")
         assertEquals(writesBefore, h.store.writeCount)
         runCurrent()
         assertTrue(h.store.writeCount > writesBefore)
@@ -317,16 +318,63 @@ class AttributesTest {
         val h = Harness()
         h.launch(backgroundScope, configuration())
         val before = h.backend.customerCalls.size
-        repeat(20) { RevFox.setEmail("u$it@x.y") }
+        repeat(20) { RevFox.attributes.setEmail("u$it@x.y") }
         runCurrent()
         assertTrue(h.backend.customerCalls.size - before <= 2)
         assertEquals("u19@x.y", h.backend.customerCalls.last().attributes!!["\$email"])
     }
 
+    @Test fun everySetterWritesItsAttributeKey() = runTest {
+        val h = Harness()
+        launched(h)
+        val a = RevFox.attributes
+        val setters: List<Pair<String, (String) -> Unit>> = listOf(
+            AttributeKey.EMAIL to a::setEmail,
+            AttributeKey.DISPLAY_NAME to a::setDisplayName,
+            AttributeKey.PHONE_NUMBER to a::setPhoneNumber,
+            AttributeKey.PUSH_TOKEN to a::setPushToken,
+            AttributeKey.GAID to a::setAdvertisingId,
+            AttributeKey.MEDIA_SOURCE to a::setMediaSource,
+            AttributeKey.CAMPAIGN to a::setCampaign,
+            AttributeKey.AD_GROUP to a::setAdGroup,
+            AttributeKey.AD to a::setAd,
+            AttributeKey.KEYWORD to a::setKeyword,
+            AttributeKey.CREATIVE to a::setCreative,
+            AttributeKey.ADJUST_ID to a::setAdjustId,
+            AttributeKey.APPSFLYER_ID to a::setAppsflyerId,
+            AttributeKey.APPSTACK_ID to a::setAppstackId,
+            AttributeKey.FB_ANON_ID to a::setFbAnonymousId,
+            AttributeKey.FIREBASE_APP_INSTANCE_ID to a::setFirebaseAppInstanceId,
+            AttributeKey.KOCHAVA_DEVICE_ID to a::setKochavaDeviceId,
+            AttributeKey.SINGULAR_DEVICE_ID to a::setSingularDeviceId,
+            AttributeKey.TENJIN_ID to a::setTenjinAnalyticsInstallationId,
+            AttributeKey.AIRSHIP_CHANNEL_ID to a::setAirshipChannelId,
+            AttributeKey.AMPLITUDE_DEVICE_ID to a::setAmplitudeDeviceId,
+            AttributeKey.AMPLITUDE_USER_ID to a::setAmplitudeUserId,
+            AttributeKey.MIXPANEL_DISTINCT_ID to a::setMixpanelDistinctId,
+            AttributeKey.MPARTICLE_ID to a::setMparticleId,
+            AttributeKey.ONESIGNAL_ID to a::setOnesignalId,
+            AttributeKey.ONESIGNAL_USER_ID to a::setOnesignalUserId,
+            AttributeKey.CLEVERTAP_ID to a::setCleverTapId,
+            AttributeKey.POSTHOG_USER_ID to a::setPostHogUserId,
+            AttributeKey.CUSTOMERIO_ID to a::setCustomerioId,
+            AttributeKey.ITERABLE_USER_ID to a::setIterableUserId,
+            AttributeKey.ITERABLE_CAMPAIGN_ID to a::setIterableCampaignId,
+            AttributeKey.ITERABLE_TEMPLATE_ID to a::setIterableTemplateId,
+            AttributeKey.BRAZE_ALIAS_NAME to a::setBrazeAliasName,
+            AttributeKey.BRAZE_ALIAS_LABEL to a::setBrazeAliasLabel,
+        )
+        setters.forEach { (key, setter) -> setter("value-for-$key") }
+        runCurrent()
+        val sent = h.backend.customerCalls.drop(1).fold(emptyMap<String, String>()) { merged, call -> merged + call.attributes.orEmpty() }
+        val expected = setters.associate { (key, _) -> key to "value-for-$key" }
+        assertEquals(expected, sent.filterKeys { it in expected })
+    }
+
     @Test fun signInKeepsAnonymousValues() = runTest {
         val h = Harness()
         launched(h)
-        RevFox.setAttributes(mapOf("referrer" to "friend"))
+        RevFox.attributes.set(mapOf("referrer" to "friend"))
         runCurrent()
         RevFox.setCustomer("alice")
         assertEquals("friend", h.backend.customerCalls.last().attributes!!["referrer"])
@@ -468,7 +516,7 @@ class DeviceIdentifiersTest {
         val h = Harness()
         launched(h)
         RevFox.advertisingIdReader = { "gaid-1" }
-        RevFox.collectDeviceIdentifiers()
+        RevFox.attributes.collectDeviceIdentifiers()
         runCurrent()
         assertEquals("gaid-1", h.sentAfterLaunch()["\$gaid"])
     }
@@ -477,7 +525,7 @@ class DeviceIdentifiersTest {
         val h = Harness()
         launched(h)
         RevFox.advertisingIdReader = { null }
-        RevFox.collectDeviceIdentifiers()
+        RevFox.attributes.collectDeviceIdentifiers()
         runCurrent()
         assertNull(h.sentAfterLaunch()["\$gaid"])
     }
@@ -486,7 +534,7 @@ class DeviceIdentifiersTest {
         val h = Harness()
         h.reset(backgroundScope)
         RevFox.advertisingIdReader = { "gaid-2" }
-        RevFox.collectDeviceIdentifiers()
+        RevFox.attributes.collectDeviceIdentifiers()
         RevFox.initialize(testContext, configuration())
         runCurrent()
         val sent = h.backend.customerCalls.fold(emptyMap<String, String>()) { merged, call -> merged + call.attributes.orEmpty() }
@@ -497,7 +545,7 @@ class DeviceIdentifiersTest {
         val h = Harness()
         launched(h)
         RevFox.advertisingIdReader = { "gaid-3" }
-        RevFox.setAdjustID("adjust-1")
+        RevFox.attributes.setAdjustId("adjust-1")
         runCurrent()
         val sent = h.sentAfterLaunch()
         assertEquals("adjust-1", sent["\$adjust_id"])
@@ -508,8 +556,8 @@ class DeviceIdentifiersTest {
         val h = Harness()
         launched(h)
         RevFox.advertisingIdReader = { "gaid-4" }
-        RevFox.automaticDeviceIdentifierCollectionEnabled = false
-        RevFox.setAppsflyerID("af-1")
+        RevFox.attributes.automaticDeviceIdentifierCollectionEnabled = false
+        RevFox.attributes.setAppsflyerId("af-1")
         runCurrent()
         val sent = h.sentAfterLaunch()
         assertEquals("af-1", sent["\$appsflyer_id"])
@@ -520,7 +568,7 @@ class DeviceIdentifiersTest {
         val h = Harness()
         launched(h)
         RevFox.advertisingIdReader = { "gaid-5" }
-        RevFox.setAmplitudeUserID("amp-1")
+        RevFox.attributes.setAmplitudeUserId("amp-1")
         runCurrent()
         val sent = h.sentAfterLaunch()
         assertEquals("amp-1", sent["\$amplitude_user_id"])
@@ -544,7 +592,7 @@ class DeviceDetailsOptInTest {
         assertNull(launch["\$ip"])
 
         RevFox.advertisingIdReader = { null }
-        RevFox.collectDeviceIdentifiers()
+        RevFox.attributes.collectDeviceIdentifiers()
         runCurrent()
         val sent = h.backend.customerCalls.drop(1).fold(emptyMap<String, String>()) { merged, call -> merged + call.attributes.orEmpty() }
         assertEquals("true", sent["\$ip"])
