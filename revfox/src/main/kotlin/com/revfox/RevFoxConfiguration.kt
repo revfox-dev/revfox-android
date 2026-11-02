@@ -10,8 +10,9 @@ import java.net.URI
  *   `https://revfox.your-domain.com`.
  * @property customerId Your own id for the signed-in customer, when you know
  *   it at launch. Leave it `null` to start anonymously.
- * @property transactionFinisher Whether RevFox acknowledges and consumes
- *   purchases ([RevFoxTransactionFinisher.AUTOMATIC]) or your code does.
+ * @property purchasesCompletedBy Whether RevFox acknowledges or consumes
+ *   purchases ([PurchasesCompletedBy.REVFOX]) or your code does
+ *   ([PurchasesCompletedBy.MY_APP]).
  * @property allowInsecure Permits an `http` [baseUrl]. Local development only.
  * @property environment Which entitlements this build reads. `null` picks
  *   [RevFoxEnvironment.SANDBOX] for debuggable builds and
@@ -25,7 +26,7 @@ public data class RevFoxConfiguration @JvmOverloads constructor(
     val apiKey: String,
     val baseUrl: String,
     val customerId: String? = null,
-    val transactionFinisher: RevFoxTransactionFinisher = RevFoxTransactionFinisher.AUTOMATIC,
+    val purchasesCompletedBy: PurchasesCompletedBy = PurchasesCompletedBy.REVFOX,
     val allowInsecure: Boolean = false,
     val environment: RevFoxEnvironment? = null,
     val consumableProductIds: Set<String> = emptySet(),
@@ -73,10 +74,11 @@ public data class RevFoxConfiguration @JvmOverloads constructor(
     }
 }
 
-public enum class RevFoxTransactionFinisher {
-    /** Managed mode — the SDK acknowledges and consumes purchases. */
-    AUTOMATIC,
+/** Who acknowledges or consumes purchases once Play has charged for them. */
+public enum class PurchasesCompletedBy {
+    /** RevFox acknowledges or consumes each purchase after the backend records it. */
+    REVFOX,
 
-    /** Observer mode — your code acknowledges and consumes them. */
-    MANUAL,
+    /** Your code does; report purchases with [RevFox.syncPurchase]. */
+    MY_APP,
 }

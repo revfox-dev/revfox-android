@@ -4,6 +4,7 @@ import com.revfox.internal.purchases.OfflineCustomerBuilder
 import com.revfox.internal.purchases.PurchaseContext
 import com.revfox.internal.purchases.PurchaseRestorer
 import com.revfox.internal.purchases.PurchaseLinker
+import com.revfox.internal.networking.toPublic
 import com.revfox.internal.purchases.PurchaseObserver
 import com.revfox.internal.purchases.PurchaseSubmitter
 import com.revfox.internal.purchases.PurchaseSubmitter.Outcome
@@ -21,7 +22,6 @@ import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
 import java.io.IOException
-import java.util.Date
 
 internal class Pipeline(consumables: Set<String> = emptySet()) {
     val backend = FakeBackend()
@@ -33,15 +33,22 @@ internal class Pipeline(consumables: Set<String> = emptySet()) {
     var context: PurchaseContext? = PurchaseContext("alice", false, RevFoxEnvironment.PRODUCTION, true)
     val restorer = PurchaseRestorer(store, linker, backend, ledger) { context }
 
-    suspend fun submit(purchase: StorePurchaseAlias = storePurchase(), customerId: String = "alice", finishes: Boolean = true) =
-        submitter.submit(purchase, customerId, isAnonymous = false, completesPurchases = finishes)
+    suspend fun submit(purchase: StorePurchaseAlias = storePurchase(), customerId: String = "alice", completes: Boolean = true) =
+        submitter.submit(purchase, customerId, isAnonymous = false, completesPurchases = completes)
 }
 
 private typealias StorePurchaseAlias = com.revfox.internal.billing.StorePurchase
 
 class PurchaseSubmitterTest {
 
-    @Test fun confirmedPurchaseIsFinished() = runTest {
+    @Test fun backendDoublesBecomeBigDecimals() {
+        val p = purchaseResponse("alice", "GPA.1").let { it.copy(transaction = it.transaction.copy(price = 9.99)) }
+            .transaction.toPublic("token")
+        assertEquals(java.math.BigDecimal("9.99"), p.price)
+        assertEquals(1_000L, p.purchasedAtMillis)
+    }
+
+    @Test fun confirmedPurchaseIsCompleted() = runTest {
         val p = Pipeline()
         val outcome = p.submit()
         assertTrue(outcome is Outcome.Recorded)
@@ -49,7 +56,7 @@ class PurchaseSubmitterTest {
         assertTrue(p.ledger.entry("token-1")!!.isSynced)
     }
 
-    @Test fun observerModeLedgerIsOnDiskWhenSubmitReturns() = runTest {
+    @Test fun ledgerIsOnDiskWhenSubmitReturns() = runTest {
         val disk = InMemoryStore()
         val store = WriteBehindStore(disk, backgroundScope, StandardTestDispatcher(testScheduler))
         val backend = FakeBackend().apply { purchaseHandler = { _, _ -> throw IOException() } }
@@ -73,14 +80,14 @@ class PurchaseSubmitterTest {
         assertTrue(p.submit(storePurchase(orderId = null)) is Outcome.Recorded)
     }
 
-    @Test fun unconfirmedPurchaseIsNotFinished() = runTest {
+    @Test fun unconfirmedPurchaseIsNotCompleted() = runTest {
         val p = Pipeline()
         p.backend.purchaseHandler = { c, _ -> purchaseResponse(c, "GPA.someone-else") }
         assertTrue(p.submit() is Outcome.Unconfirmed)
         assertTrue(p.store.completed.isEmpty())
     }
 
-    @Test fun rejectedPurchaseIsFinished() = runTest {
+    @Test fun rejectedPurchaseIsCompleted() = runTest {
         val p = Pipeline()
         p.backend.purchaseHandler = { _, _ -> throw httpError(422) }
         assertTrue(p.submit() is Outcome.Rejected)
@@ -120,11 +127,11 @@ class PurchaseSubmitterTest {
         assertEquals(listOf("anon", "alice"), p.backend.purchaseCalls.map { it.first })
     }
 
-    @Test fun observerModeNeverFinishes() = runTest {
+    @Test fun myAppModeNeverCompletes() = runTest {
         val p = Pipeline()
-        p.submit(finishes = false)
+        p.submit(completes = false)
         p.backend.purchaseHandler = { _, _ -> throw httpError(422) }
-        p.submit(storePurchase(token = "token-2", orderId = "GPA.token-2"), finishes = false)
+        p.submit(storePurchase(token = "token-2", orderId = "GPA.token-2"), completes = false)
         assertTrue(p.store.completed.isEmpty())
     }
 
@@ -164,7 +171,7 @@ class PurchaseLinkerTest {
         assertEquals(PurchaseLinker.Outcome.Linked, p.linker.link(storePurchase(), "alice", false))
     }
 
-    @Test fun unknownFallsBackToPurchaseIgnoringLedgerWithoutFinishing() = runTest {
+    @Test fun unknownFallsBackToPurchaseIgnoringLedgerWithoutCompleting() = runTest {
         val p = Pipeline()
         p.ledger.markPending("token-1", "alice")
         p.ledger.markSynced("token-1")
@@ -202,7 +209,7 @@ class PurchaseObserverTest {
         assertEquals(1, customers.size)
     }
 
-    @Test fun drainIsSkippedInObserverMode() = runTest {
+    @Test fun replayIsSkippedWhenMyAppCompletes() = runTest {
         val p = Pipeline()
         p.context = p.context!!.copy(completesPurchases = false)
         p.store.uncompleted = listOf(storePurchase())
@@ -210,7 +217,7 @@ class PurchaseObserverTest {
         assertTrue(p.backend.purchaseCalls.isEmpty())
     }
 
-    @Test fun drainDoesNothingWithoutContext() = runTest {
+    @Test fun replayDoesNothingWithoutContext() = runTest {
         val p = Pipeline()
         p.context = null
         p.store.uncompleted = listOf(storePurchase())
@@ -326,11 +333,11 @@ class OfflineCustomerBuilderTest {
     private fun build(cached: RevFoxCustomer? = null, owned: List<StorePurchaseAlias> = emptyList(), including: StorePurchaseAlias? = null) =
         builder.build("alice", false, RevFoxEnvironment.PRODUCTION, cached, owned, including)
 
-    private fun cachedStatus(productId: String, benefits: List<String>, isActive: Boolean = true) = RevFoxPurchaseStatus(
+    private fun cachedStatus(productId: String, benefits: List<String>, isActive: Boolean = true) = RevFoxOwnedPurchase(
         id = "x", productId = productId, store = "PLAY_STORE", environment = RevFoxEnvironment.PRODUCTION,
         benefits = benefits, isActive = isActive, willRenew = false, inGracePeriod = true,
-        ownership = RevFoxOwnershipKind.PURCHASED, purchasedAt = Date(0), renewedAt = Date(5),
-        expiresAt = Date(10), unsubscribedAt = null, billingIssueDetectedAt = null,
+        purchasedAtMillis = 0, renewedAtMillis = 5,
+        expiresAtMillis = 10, unsubscribedAtMillis = null, billingIssueDetectedAtMillis = null,
     )
 
     @Test fun benefitsComeFromTheLearnedMap() {
@@ -353,7 +360,7 @@ class OfflineCustomerBuilderTest {
         assertTrue(status.isActive)
         assertFalse(status.willRenew)
         assertTrue(status.inGracePeriod)
-        assertEquals(Date(10), status.expiresAt)
+        assertEquals(10L, status.expiresAtMillis)
     }
 
     @Test fun unrelatedCachedPurchasesSurvive() {

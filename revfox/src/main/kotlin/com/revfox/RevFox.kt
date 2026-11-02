@@ -246,8 +246,8 @@ public object RevFox {
      * @return The customer as the backend sees them after the purchase is
      *   recorded.
      */
-    public suspend fun submitTransaction(purchase: Purchase): RevFoxCustomer =
-        requireEngine().submitTransaction(purchase)
+    public suspend fun syncPurchase(purchase: Purchase): RevFoxCustomer =
+        requireEngine().syncPurchase(purchase)
 
     /**
      * Re-attaches purchases the customer already owns to this install.

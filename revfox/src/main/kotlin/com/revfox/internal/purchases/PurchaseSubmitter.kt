@@ -2,7 +2,7 @@ package com.revfox.internal.purchases
 
 import com.revfox.RevFoxCustomer
 import com.revfox.RevFoxException
-import com.revfox.RevFoxTransaction
+import com.revfox.RevFoxPurchase
 import com.revfox.internal.billing.StoreClient
 import com.revfox.internal.billing.StorePurchase
 import com.revfox.internal.log
@@ -40,7 +40,7 @@ internal class PurchaseSubmitter(
 
     sealed interface Outcome {
         /** Backend accepted and echoed the purchase back. */
-        data class Recorded(val purchase: RevFoxTransaction, val customer: RevFoxCustomer) : Outcome
+        data class Recorded(val purchase: RevFoxPurchase, val customer: RevFoxCustomer) : Outcome
 
         /**
          * Backend accepted but did not confirm this specific purchase, so it

@@ -132,13 +132,13 @@ class ExampleViewModel(application: Application) : AndroidViewModel(application)
         try {
             when (val result = purchase()) {
                 is RevFoxPurchaseResult.Success -> {
-                    val (transaction, customer) = result
-                    purchaseStatus = "success · tx ${transaction.id} · type ${transaction.type}\n" +
+                    val (purchase, customer) = result
+                    purchaseStatus = "success · purchase ${purchase.id} · type ${purchase.type}\n" +
                         "benefits: ${customer.benefits.orDash()}"
                     Log.i(
                         TAG,
-                        "purchase success product=$label tx=${transaction.id} " +
-                            "env=${transaction.environment} benefits=${customer.benefits.joinToString(",")} " +
+                        "purchase success product=$label purchase=${purchase.id} " +
+                            "env=${purchase.environment} benefits=${customer.benefits.joinToString(",")} " +
                             "purchases=${customer.purchases.size}",
                     )
                 }

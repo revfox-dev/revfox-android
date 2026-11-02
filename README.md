@@ -124,11 +124,11 @@ RevFox.shared.setAttributes(mapOf("plan" to "team"))
 
 ## Observer mode
 
-Set `transactionFinisher = RevFoxTransactionFinisher.MANUAL`, keep your own `BillingClient`,
+Set `purchasesCompletedBy = PurchasesCompletedBy.MY_APP`, keep your own `BillingClient`,
 and report each purchase once its state is `PURCHASED`:
 
 ```kotlin
-RevFox.shared.submitTransaction(purchase)
+RevFox.syncPurchase(purchase)
 ```
 
 RevFox then never acknowledges or consumes anything; that stays your code's job.

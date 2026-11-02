@@ -184,13 +184,13 @@ internal fun resetRevFox() = RevFox.resetForTesting(Harness().factory, Coroutine
 
 internal fun configuration(
     customerId: String? = null,
-    finisher: RevFoxTransactionFinisher = RevFoxTransactionFinisher.AUTOMATIC,
+    completedBy: PurchasesCompletedBy = PurchasesCompletedBy.REVFOX,
     consumables: Set<String> = emptySet(),
 ) = RevFoxConfiguration(
     apiKey = "test-key",
     baseUrl = "https://revfox.example.com",
     customerId = customerId,
-    transactionFinisher = finisher,
+    purchasesCompletedBy = completedBy,
     consumableProductIds = consumables,
 )
 

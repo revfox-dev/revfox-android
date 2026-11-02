@@ -272,7 +272,7 @@ private fun LazyListScope.customer(model: ExampleViewModel) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(purchase.productId, fontWeight = FontWeight.Bold)
                 Caption("${purchase.store} · active: ${purchase.isActive} · renews: ${purchase.willRenew}")
-                Caption("expires: ${purchase.expiresAt?.let(DateFormat.getDateTimeInstance()::format) ?: "never"}")
+                Caption("expires: ${purchase.expiresAtMillis?.let { DateFormat.getDateTimeInstance().format(it) } ?: "never"}")
             }
         }
     }

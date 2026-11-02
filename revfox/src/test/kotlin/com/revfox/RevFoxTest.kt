@@ -45,6 +45,14 @@ private suspend fun expectError(code: RevFoxErrorCode, httpStatus: Int? = null, 
 class LaunchTest {
     @After fun reset() = resetRevFox()
 
+    @Test fun cacheFromTheOldFormatIsIgnored() = runTest {
+        val h = Harness()
+        h.store.write(StorageKeys.CACHED_CUSTOMER, """{"id":"a","isAnonymous":true,"benefits":[],"purchases":[{"ownership":"PURCHASED"}]}""")
+        launched(h)
+        assertEquals(1, h.backend.customerCalls.size)
+        assertTrue(RevFox.customer.filterNotNull().first().isAnonymous)
+    }
+
     @Test fun launchSyncsAnAnonymousCustomer() = runTest {
         val h = Harness()
         launched(h)
@@ -499,7 +507,8 @@ class PurchaseTest {
 
         val result = RevFox.purchase(activity, monthly()) as RevFoxPurchaseResult.Success
 
-        assertEquals("pro:monthly", result.transaction.productId)
+        assertEquals("pro:monthly", result.purchase.productId)
+        assertTrue(result.purchase.purchasedAtMillis > 0)
         assertEquals("pro:monthly", result.customer.purchases.single().productId)
         // Left for a later launch to report.
         assertTrue(h.storeClient.completed.isEmpty())
@@ -535,11 +544,18 @@ class PurchaseTest {
         assertTrue(h.storeClient.launches.isEmpty())
     }
 
-    @Test fun observerModeRefusesToPurchase() = runTest {
+    @Test fun myAppModeRefusesToPurchase() = runTest {
         val h = harness()
-        launched(h, configuration(finisher = RevFoxTransactionFinisher.MANUAL))
+        launched(h, configuration(completedBy = PurchasesCompletedBy.MY_APP))
         val plan = monthly()
-        expectError(RevFoxErrorCode.PURCHASE_UNAVAILABLE) { RevFox.purchase(activity, plan) }
+        try {
+            RevFox.purchase(activity, plan)
+            fail("expected PURCHASE_UNAVAILABLE")
+        } catch (e: RevFoxException) {
+            assertEquals(RevFoxErrorCode.PURCHASE_UNAVAILABLE, e.code)
+            assertTrue("syncPurchase" in e.message.orEmpty())
+            assertTrue("PurchasesCompletedBy.MY_APP" in e.message.orEmpty())
+        }
     }
 
     @Test fun launchReplaysUncompletedPurchases() = runTest {

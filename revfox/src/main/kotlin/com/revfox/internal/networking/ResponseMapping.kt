@@ -2,10 +2,9 @@ package com.revfox.internal.networking
 
 import com.revfox.RevFoxCustomer
 import com.revfox.RevFoxEnvironment
-import com.revfox.RevFoxOwnershipKind
-import com.revfox.RevFoxPurchaseStatus
-import com.revfox.RevFoxTransaction
-import java.util.Date
+import com.revfox.RevFoxOwnedPurchase
+import com.revfox.RevFoxPurchase
+import java.math.BigDecimal
 
 internal fun CustomerResponse.toPublic(isAnonymous: Boolean): RevFoxCustomer = RevFoxCustomer(
     id = customerId,
@@ -21,7 +20,7 @@ internal fun PurchaseResponse.customer(isAnonymous: Boolean): RevFoxCustomer = R
     purchases = purchases.orEmpty().map { it.toPublic() },
 )
 
-internal fun PurchaseStatusResponse.toPublic(): RevFoxPurchaseStatus = RevFoxPurchaseStatus(
+internal fun PurchaseStatusResponse.toPublic(): RevFoxOwnedPurchase = RevFoxOwnedPurchase(
     id = id,
     productId = productId,
     store = store,
@@ -32,21 +31,16 @@ internal fun PurchaseStatusResponse.toPublic(): RevFoxPurchaseStatus = RevFoxPur
     isActive = isActive,
     willRenew = willRenew,
     inGracePeriod = inGracePeriod,
-    ownership = if (ownership.equals("FAMILY_SHARED", ignoreCase = true)) {
-        RevFoxOwnershipKind.FAMILY_SHARED
-    } else {
-        RevFoxOwnershipKind.PURCHASED
-    },
-    purchasedAt = Date(purchasedAtMs ?: 0),
-    renewedAt = renewedAtMs?.let(::Date),
-    expiresAt = expiresAtMs?.let(::Date),
-    unsubscribedAt = unsubscribedAtMs?.let(::Date),
-    billingIssueDetectedAt = billingIssueDetectedAtMs?.let(::Date),
+    purchasedAtMillis = purchasedAtMs ?: 0,
+    renewedAtMillis = renewedAtMs,
+    expiresAtMillis = expiresAtMs,
+    unsubscribedAtMillis = unsubscribedAtMs,
+    billingIssueDetectedAtMillis = billingIssueDetectedAtMs,
 )
 
-internal fun TransactionResponse.toPublic(purchaseToken: String): RevFoxTransaction = RevFoxTransaction(
+internal fun TransactionResponse.toPublic(purchaseToken: String): RevFoxPurchase = RevFoxPurchase(
     id = id,
-    originalTransactionId = originalTransactionId.ifEmpty { id },
+    originalPurchaseId = originalTransactionId.ifEmpty { id },
     customerId = customerId,
     ownerId = ownerId.ifEmpty { customerId },
     accountId = accountId,
@@ -55,17 +49,17 @@ internal fun TransactionResponse.toPublic(purchaseToken: String): RevFoxTransact
     productId = productId,
     productDisplayName = productDisplayName,
     country = country,
-    purchasedAt = Date(purchasedAtMs),
+    purchasedAtMillis = purchasedAtMs,
     // The backend writes 0 for a purchase that never expires.
-    expiresAt = expiresAtMs?.takeIf { it > 0 }?.let(::Date),
-    price = price,
-    priceInPurchasedCurrency = priceInPurchasedCurrency,
-    amountPaid = amountPaid,
+    expiresAtMillis = expiresAtMs?.takeIf { it > 0 },
+    price = price?.let(BigDecimal::valueOf),
+    priceInPurchasedCurrency = priceInPurchasedCurrency?.let(BigDecimal::valueOf),
+    amountPaid = amountPaid?.let(BigDecimal::valueOf),
     currency = currency,
     type = type,
     renewalNumber = renewalNumber,
-    commissionPercentage = commissionPercentage,
-    taxPercentage = taxPercentage,
+    commissionPercentage = commissionPercentage?.let(BigDecimal::valueOf),
+    taxPercentage = taxPercentage?.let(BigDecimal::valueOf),
     benefits = benefits.orEmpty(),
     purchaseToken = purchaseToken,
 )

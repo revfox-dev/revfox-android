@@ -11,7 +11,7 @@ import com.revfox.RevFoxOffer
 import com.revfox.RevFoxPackage
 import com.revfox.RevFoxProduct
 import com.revfox.RevFoxPurchaseResult
-import com.revfox.RevFoxTransactionFinisher
+import com.revfox.PurchasesCompletedBy
 import com.revfox.internal.attributes.AttributeKey
 import com.revfox.internal.attributes.AttributeStore
 import com.revfox.internal.billing.StoreProductDetails
@@ -27,7 +27,7 @@ import com.revfox.internal.purchases.PurchaseLinker
 import com.revfox.internal.purchases.PurchaseObserver
 import com.revfox.internal.purchases.PurchaseRestorer
 import com.revfox.internal.purchases.PurchaseSubmitter
-import com.revfox.internal.purchases.toLocalTransaction
+import com.revfox.internal.purchases.toLocalPurchase
 import com.revfox.internal.storage.BenefitMap
 import com.revfox.internal.storage.CustomerCache
 import com.revfox.internal.storage.CustomerIdentityStore
@@ -318,8 +318,8 @@ internal class RevFoxEngine(
             throw RevFoxException(
                 RevFoxErrorCode.PURCHASE_UNAVAILABLE,
                 "purchase() drives Play Billing itself, which conflicts with " +
-                    "transactionFinisher = MANUAL. Run your own purchase flow and report " +
-                    "the result with submitTransaction().",
+                    "purchasesCompletedBy = PurchasesCompletedBy.MY_APP. Run your own purchase " +
+                    "flow and report the result with syncPurchase().",
             )
         }
 
@@ -365,7 +365,7 @@ internal class RevFoxEngine(
         }
     }
 
-    suspend fun submitTransaction(purchase: Purchase): RevFoxCustomer {
+    suspend fun syncPurchase(purchase: Purchase): RevFoxCustomer {
         val context = currentContext()
 
         val storePurchase = StorePurchase.from(purchase)
@@ -419,7 +419,7 @@ internal class RevFoxEngine(
 
             is PurchaseSubmitter.Outcome.Unconfirmed -> {
                 publish(outcome.customer)
-                RevFoxPurchaseResult.Success(localTransaction(purchase, context), outcome.customer)
+                RevFoxPurchaseResult.Success(localPurchase(purchase, context), outcome.customer)
             }
 
             // The backend looked at this purchase and refused it. Reporting
@@ -429,18 +429,18 @@ internal class RevFoxEngine(
             is PurchaseSubmitter.Outcome.Deferred -> {
                 val customer = offlineCustomer(context, including = purchase)
                 publish(customer)
-                RevFoxPurchaseResult.Success(localTransaction(purchase, context), customer)
+                RevFoxPurchaseResult.Success(localPurchase(purchase, context), customer)
             }
 
             PurchaseSubmitter.Outcome.AlreadyRecorded -> {
                 val customer = customerState.value ?: offlineCustomer(context, including = purchase)
-                RevFoxPurchaseResult.Success(localTransaction(purchase, context), customer)
+                RevFoxPurchaseResult.Success(localPurchase(purchase, context), customer)
             }
         }
     }
 
-    private fun localTransaction(purchase: StorePurchase, context: PurchaseContext) =
-        purchase.toLocalTransaction(
+    private fun localPurchase(purchase: StorePurchase, context: PurchaseContext) =
+        purchase.toLocalPurchase(
             customerId = context.customerId,
             environment = context.environment,
             benefits = benefitMap.benefits(purchase.productId),
@@ -468,7 +468,7 @@ internal class RevFoxEngine(
             customerId = identity.id,
             isAnonymous = identity.isAnonymous,
             environment = dependencies.environment,
-            completesPurchases = configuration.transactionFinisher == RevFoxTransactionFinisher.AUTOMATIC,
+            completesPurchases = configuration.purchasesCompletedBy == PurchasesCompletedBy.REVFOX,
         )
     }
 
