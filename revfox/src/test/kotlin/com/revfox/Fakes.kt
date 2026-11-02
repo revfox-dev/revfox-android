@@ -10,7 +10,6 @@ import com.revfox.internal.billing.StorePurchase
 import com.revfox.internal.billing.StorePurchaseFlowResult
 import com.revfox.internal.networking.BackendClient
 import com.revfox.internal.networking.CustomerResponse
-import com.revfox.internal.networking.HTTP_STATUS_KEY
 import com.revfox.internal.networking.PackagesResponse
 import com.revfox.internal.networking.PurchaseResponse
 import com.revfox.internal.networking.PurchaseStatusResponse
@@ -243,5 +242,5 @@ internal fun storePurchase(
     obfuscatedAccountId = accountId,
 )
 
-internal fun httpError(status: Int, message: String = "HTTP $status", code: String = "http_$status") =
-    RevFoxError(code, message, mapOf(HTTP_STATUS_KEY to status.toString()))
+internal fun httpError(status: Int, message: String = "HTTP $status", code: RevFoxErrorCode = RevFoxErrorCode.HTTP_ERROR) =
+    RevFoxException(code, message, httpStatus = status)

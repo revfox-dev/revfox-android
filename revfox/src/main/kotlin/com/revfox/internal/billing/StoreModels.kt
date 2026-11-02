@@ -2,7 +2,7 @@ package com.revfox.internal.billing
 
 import android.app.Activity
 import com.android.billingclient.api.Purchase
-import com.revfox.RevFoxError
+import com.revfox.RevFoxException
 import kotlinx.coroutines.flow.Flow
 
 /**
@@ -89,7 +89,7 @@ internal data class StorePricingPhase(
 internal sealed interface StorePurchaseFlowResult {
     data class Purchased(val purchases: List<StorePurchase>) : StorePurchaseFlowResult
     data object Cancelled : StorePurchaseFlowResult
-    data class Failed(val error: RevFoxError) : StorePurchaseFlowResult
+    data class Failed(val error: RevFoxException) : StorePurchaseFlowResult
 }
 
 /**

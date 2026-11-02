@@ -1,6 +1,6 @@
 package com.revfox.internal.purchases
 
-import com.revfox.RevFoxError
+import com.revfox.RevFoxException
 import com.revfox.internal.billing.StorePurchase
 import com.revfox.internal.networking.BackendClient
 import com.revfox.internal.networking.TransferRejection
@@ -27,17 +27,17 @@ internal class PurchaseLinker(
         data object Linked : Outcome
 
         /** The backend refused it and will keep refusing it. */
-        data class Rejected(val error: RevFoxError) : Outcome
+        data class Rejected(val error: RevFoxException) : Outcome
 
         /** The backend could not be reached or did not answer. */
-        data class Deferred(val error: RevFoxError) : Outcome
+        data class Deferred(val error: RevFoxException) : Outcome
     }
 
     suspend fun link(purchase: StorePurchase, customerId: String, isAnonymous: Boolean): Outcome {
         return try {
             backendClient.sendTransferEvent(customerId, purchase.purchaseToken, purchase.playProductId)
             Outcome.Linked
-        } catch (e: RevFoxError) {
+        } catch (e: RevFoxException) {
             when (e.transferRejection) {
                 TransferRejection.ALREADY_OWNED -> Outcome.Linked
                 TransferRejection.TRANSACTION_NOT_FOUND -> report(purchase, customerId, isAnonymous)

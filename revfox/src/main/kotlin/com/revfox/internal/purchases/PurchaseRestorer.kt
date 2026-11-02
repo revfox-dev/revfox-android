@@ -1,7 +1,8 @@
 package com.revfox.internal.purchases
 
 import com.revfox.RevFoxCustomer
-import com.revfox.RevFoxError
+import com.revfox.RevFoxErrorCode
+import com.revfox.RevFoxException
 import com.revfox.internal.billing.StoreClient
 import com.revfox.internal.billing.StorePurchase
 import com.revfox.internal.log
@@ -28,7 +29,7 @@ internal class PurchaseRestorer(
 
     suspend fun restore(): RevFoxCustomer {
         val context = context()
-            ?: throw RevFoxError("not_initialized", "Call RevFox.shared.initialize first.")
+            ?: throw RevFoxException(RevFoxErrorCode.NOT_INITIALIZED, "Call RevFox.shared.initialize first.")
 
         val result = link(store.ownedPurchases(), context)
         val failure = result.lastFailure
@@ -64,11 +65,11 @@ internal class PurchaseRestorer(
         val isComplete: Boolean,
     )
 
-    private class LinkResult(val linked: Int, val lastFailure: RevFoxError?, val hasDeferred: Boolean)
+    private class LinkResult(val linked: Int, val lastFailure: RevFoxException?, val hasDeferred: Boolean)
 
     private suspend fun link(purchases: List<StorePurchase>, context: PurchaseContext): LinkResult {
         var linked = 0
-        var lastFailure: RevFoxError? = null
+        var lastFailure: RevFoxException? = null
         var hasDeferred = false
 
         for (purchase in purchases) {

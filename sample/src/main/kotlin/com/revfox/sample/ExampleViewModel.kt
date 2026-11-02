@@ -13,7 +13,7 @@ import com.revfox.RevFox
 import com.revfox.RevFoxConfiguration
 import com.revfox.RevFoxCustomer
 import com.revfox.RevFoxEnvironment
-import com.revfox.RevFoxError
+import com.revfox.RevFoxException
 import com.revfox.RevFoxLogLevel
 import com.revfox.RevFoxPackage
 import com.revfox.RevFoxProduct
@@ -91,7 +91,7 @@ class ExampleViewModel(application: Application) : AndroidViewModel(application)
                 ),
             )
             status = "Initialized. Waiting for backend sync…"
-        } catch (e: RevFoxError) {
+        } catch (e: RevFoxException) {
             status = "Failed: ${e.code} — ${e.message}${e.details()}"
         }
     }
@@ -107,7 +107,7 @@ class ExampleViewModel(application: Application) : AndroidViewModel(application)
                 "package id=${fetched.id} products=${fetched.products.joinToString(",") { it.id }} " +
                     "prices=${fetched.products.joinToString(",") { it.displayPrice }}",
             )
-        } catch (e: RevFoxError) {
+        } catch (e: RevFoxException) {
             revFoxPackage = null
             packageStatus = "Failed: ${e.code} — ${e.message}${e.details()}"
             Log.e(TAG, "package fetch failed: ${e.code} ${e.message}")
@@ -140,9 +140,9 @@ class ExampleViewModel(application: Application) : AndroidViewModel(application)
                     Log.i(TAG, "purchase pending")
                 }
             }
-        } catch (e: RevFoxError) {
+        } catch (e: RevFoxException) {
             purchaseStatus = "failed: ${e.code} — ${e.message}${e.details()}"
-            Log.e(TAG, "purchase failed code=${e.code} message=${e.message} userInfo=${e.userInfo}")
+            Log.e(TAG, "purchase failed code=${e.code} message=${e.message}${e.details().replace("\n", " ")}")
         } finally {
             purchasingProductId = null
         }
@@ -160,7 +160,7 @@ class ExampleViewModel(application: Application) : AndroidViewModel(application)
                     "restore success benefits=${customer.benefits.joinToString(",")} " +
                         "purchases=${customer.purchases.size}",
                 )
-            } catch (e: RevFoxError) {
+            } catch (e: RevFoxException) {
                 restoreStatus = "failed: ${e.code} — ${e.message}${e.details()}"
                 Log.e(TAG, "restore failed code=${e.code} message=${e.message}")
             }
@@ -191,7 +191,17 @@ class ExampleViewModel(application: Application) : AndroidViewModel(application)
 const val TAG = "RevFoxExample"
 
 /** What the store or backend said, beyond the SDK's own summary. */
-fun RevFoxError.details(): String =
-    if (userInfo.isEmpty()) "" else userInfo.entries.joinToString("\n", prefix = "\n") { (k, v) -> "$k: $v" }
+fun RevFoxException.details(): String {
+    val fields = listOfNotNull(
+        httpStatus?.let { "httpStatus" to it },
+        backendCode?.let { "backendCode" to it },
+        playResponseCode?.let { "playResponseCode" to it },
+        playDebugMessage?.let { "playDebugMessage" to it },
+        productId?.let { "productId" to it },
+        offerId?.let { "offerId" to it },
+        orderId?.let { "orderId" to it },
+    ) + backendDetails.map { (k, v) -> k to v }
+    return if (fields.isEmpty()) "" else fields.joinToString("\n", prefix = "\n") { (k, v) -> "$k: $v" }
+}
 
 fun List<String>.orDash(): String = if (isEmpty()) "—" else joinToString(", ")

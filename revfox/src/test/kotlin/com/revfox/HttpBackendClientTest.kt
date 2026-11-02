@@ -1,7 +1,6 @@
 package com.revfox
 
 import com.revfox.internal.networking.HttpBackendClient
-import com.revfox.internal.networking.httpStatus
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
@@ -81,7 +80,7 @@ class HttpBackendClientTest {
         try {
             client.sendTransferEvent("alice", "t")
             fail()
-        } catch (e: RevFoxError) {
+        } catch (e: RevFoxException) {
             assertEquals(400, e.httpStatus)
             assertEquals("transaction not found", e.message)
         }
@@ -92,8 +91,8 @@ class HttpBackendClientTest {
         try {
             client.sendPackagesEvent(listOf("default"))
             fail()
-        } catch (e: RevFoxError) {
-            assertEquals("network_failure", e.code)
+        } catch (e: RevFoxException) {
+            assertEquals(RevFoxErrorCode.NETWORK_FAILURE, e.code)
             assertNull(e.httpStatus)
         }
     }

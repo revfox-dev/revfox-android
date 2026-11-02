@@ -86,7 +86,7 @@ class PurchaseSubmitterTest {
         p.backend.purchaseHandler = { _, _ -> throw IOException("offline") }
         val outcome = p.submit()
         assertTrue(outcome is Outcome.Deferred)
-        assertEquals("network_failure", (outcome as Outcome.Deferred).error.code)
+        assertEquals(RevFoxErrorCode.NETWORK_FAILURE, (outcome as Outcome.Deferred).error.code)
         assertTrue(p.store.completed.isEmpty())
         assertFalse(p.ledger.entry("token-1")!!.isSynced)
     }
@@ -247,8 +247,9 @@ class PurchaseRestorerTest {
         try {
             p.restorer.restore()
             fail()
-        } catch (e: RevFoxError) {
-            assertEquals("http_500", e.code)
+        } catch (e: RevFoxException) {
+            assertEquals(RevFoxErrorCode.HTTP_ERROR, e.code)
+            assertEquals(500, e.httpStatus)
         }
     }
 
@@ -265,8 +266,9 @@ class PurchaseRestorerTest {
         try {
             p.restorer.restore()
             fail()
-        } catch (e: RevFoxError) {
-            assertEquals("http_503", e.code)
+        } catch (e: RevFoxException) {
+            assertEquals(RevFoxErrorCode.HTTP_ERROR, e.code)
+            assertEquals(503, e.httpStatus)
         }
     }
 
@@ -276,8 +278,8 @@ class PurchaseRestorerTest {
         try {
             p.restorer.restore()
             fail()
-        } catch (e: RevFoxError) {
-            assertEquals("not_initialized", e.code)
+        } catch (e: RevFoxException) {
+            assertEquals(RevFoxErrorCode.NOT_INITIALIZED, e.code)
         }
     }
 

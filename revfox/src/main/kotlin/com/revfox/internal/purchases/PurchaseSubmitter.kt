@@ -1,7 +1,7 @@
 package com.revfox.internal.purchases
 
 import com.revfox.RevFoxCustomer
-import com.revfox.RevFoxError
+import com.revfox.RevFoxException
 import com.revfox.RevFoxTransaction
 import com.revfox.internal.billing.StoreClient
 import com.revfox.internal.billing.StorePurchase
@@ -47,10 +47,10 @@ internal class PurchaseSubmitter(
         data class Unconfirmed(val customer: RevFoxCustomer) : Outcome
 
         /** Backend refused the payload. Completed, because retrying cannot help. */
-        data class Rejected(val error: RevFoxError) : Outcome
+        data class Rejected(val error: RevFoxException) : Outcome
 
         /** Backend could not be reached, or failed. Left uncompleted on purpose. */
-        data class Deferred(val error: RevFoxError) : Outcome
+        data class Deferred(val error: RevFoxException) : Outcome
 
         /** Already confirmed on an earlier run; nothing was sent. */
         data object AlreadyRecorded : Outcome
@@ -99,7 +99,7 @@ internal class PurchaseSubmitter(
                 productId = purchase.playProductId,
                 presentedPackageId = packageId,
             )
-        } catch (e: RevFoxError) {
+        } catch (e: RevFoxException) {
             return@withLock handleFailure(e, purchase, completesPurchases)
         } catch (e: CancellationException) {
             throw e
@@ -129,7 +129,7 @@ internal class PurchaseSubmitter(
     }
 
     private suspend fun handleFailure(
-        error: RevFoxError,
+        error: RevFoxException,
         purchase: StorePurchase,
         completesPurchases: Boolean,
     ): Outcome {

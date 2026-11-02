@@ -18,7 +18,8 @@ import com.android.billingclient.api.acknowledgePurchase
 import com.android.billingclient.api.consumePurchase
 import com.android.billingclient.api.queryProductDetails
 import com.android.billingclient.api.queryPurchasesAsync
-import com.revfox.RevFoxError
+import com.revfox.RevFoxErrorCode
+import com.revfox.RevFoxException
 import com.revfox.internal.log
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -143,8 +144,8 @@ internal class PlayStoreClient(
     override suspend fun productDetails(productIds: List<String>): List<StoreProductDetails> {
         if (productIds.isEmpty()) return emptyList()
         if (!connect()) {
-            throw RevFoxError(
-                "store_products_unavailable",
+            throw RevFoxException(
+                RevFoxErrorCode.STORE_PRODUCTS_UNAVAILABLE,
                 "Could not connect to Google Play to load products.",
             )
         }
@@ -168,10 +169,11 @@ internal class PlayStoreClient(
         val (result, queried) = client.queryProductDetails(params)
 
         if (result.responseCode != BillingClient.BillingResponseCode.OK) {
-            throw RevFoxError(
-                code = "store_products_unavailable",
+            throw RevFoxException(
+                code = RevFoxErrorCode.STORE_PRODUCTS_UNAVAILABLE,
                 message = "Could not load products from Google Play.",
-                userInfo = result.userInfo(),
+                playResponseCode = result.responseCode,
+                playDebugMessage = result.debugMessage,
             )
         }
         return queried.orEmpty().map { it.toStore() }
@@ -185,18 +187,22 @@ internal class PlayStoreClient(
     ): StorePurchaseFlowResult {
         val details = product.handle as? ProductDetails
             ?: return StorePurchaseFlowResult.Failed(
-                RevFoxError("product_not_found", "Product ${product.productId} has no Play details."),
+                RevFoxException(
+                    RevFoxErrorCode.PRODUCT_NOT_FOUND,
+                    "Product ${product.productId} has no Play details.",
+                    productId = product.productId,
+                ),
             )
         if (!connect()) {
             return StorePurchaseFlowResult.Failed(
-                RevFoxError("purchase_failed", "Could not connect to Google Play."),
+                RevFoxException(RevFoxErrorCode.PURCHASE_FAILED, "Could not connect to Google Play."),
             )
         }
 
         val flight = synchronized(inFlightLock) {
             if (inFlight != null) null else InFlight(product.productId).also { inFlight = it }
         } ?: return StorePurchaseFlowResult.Failed(
-            RevFoxError("purchase_in_progress", "Another purchase is already in progress."),
+            RevFoxException(RevFoxErrorCode.PURCHASE_IN_PROGRESS, "Another purchase is already in progress."),
         )
 
         val productParams = BillingFlowParams.ProductDetailsParams.newBuilder()
@@ -239,14 +245,20 @@ internal class PlayStoreClient(
                 StorePurchaseFlowResult.Cancelled
             BillingClient.BillingResponseCode.ITEM_ALREADY_OWNED ->
                 StorePurchaseFlowResult.Failed(
-                    RevFoxError(
-                        "product_already_purchased",
+                    RevFoxException(
+                        RevFoxErrorCode.PRODUCT_ALREADY_PURCHASED,
                         "The customer already owns this product. Restore purchases instead.",
-                        userInfo(),
+                        playResponseCode = responseCode,
+                        playDebugMessage = debugMessage,
                     ),
                 )
             else -> StorePurchaseFlowResult.Failed(
-                RevFoxError("purchase_failed", "Google Play could not complete the purchase.", userInfo()),
+                RevFoxException(
+                    RevFoxErrorCode.PURCHASE_FAILED,
+                    "Google Play could not complete the purchase.",
+                    playResponseCode = responseCode,
+                    playDebugMessage = debugMessage,
+                ),
             )
         }
     }
@@ -305,11 +317,6 @@ internal class PlayStoreClient(
 }
 
 private fun BillingResult.describe() = "code=$responseCode message=$debugMessage"
-
-private fun BillingResult.userInfo() = mapOf(
-    "responseCode" to responseCode.toString(),
-    "debugMessage" to debugMessage,
-)
 
 private fun ProductDetails.toStore() = StoreProductDetails(
     productId = productId,

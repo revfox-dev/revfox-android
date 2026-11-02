@@ -28,12 +28,13 @@ private fun TestScope.launched(
     return revFox
 }
 
-private suspend fun expectError(code: String, block: suspend () -> Unit) {
+private suspend fun expectError(code: RevFoxErrorCode, httpStatus: Int? = null, block: suspend () -> Unit) {
     try {
         block()
         fail("expected $code")
-    } catch (e: RevFoxError) {
+    } catch (e: RevFoxException) {
         assertEquals(code, e.code)
+        if (httpStatus != null) assertEquals(httpStatus, e.httpStatus)
     }
 }
 
@@ -52,12 +53,12 @@ class LaunchTest {
 
     @Test fun initializingTwiceThrows() = runTest {
         val revFox = launched()
-        expectError("already_initialized") { revFox.initialize(testContext, configuration()) }
+        expectError(RevFoxErrorCode.ALREADY_INITIALIZED) { revFox.initialize(testContext, configuration()) }
     }
 
     @Test fun invalidConfigurationThrows() = runTest {
         val revFox = Harness().revFox(backgroundScope)
-        expectError("insecure_url") {
+        expectError(RevFoxErrorCode.INSECURE_URL) {
             revFox.initialize(testContext, configuration().copy(baseUrl = "http://localhost"))
         }
         assertFalse(revFox.isInitialized)
@@ -65,8 +66,8 @@ class LaunchTest {
 
     @Test fun callsBeforeInitializeThrow() = runTest {
         val revFox = Harness().revFox(backgroundScope)
-        expectError("not_initialized") { revFox.fetchProducts(listOf("pro")) }
-        expectError("not_initialized") { revFox.setCustomer("alice") }
+        expectError(RevFoxErrorCode.NOT_INITIALIZED) { revFox.fetchProducts(listOf("pro")) }
+        expectError(RevFoxErrorCode.NOT_INITIALIZED) { revFox.setCustomer("alice") }
     }
 
     @Test fun environmentScopesTheRequest() = runTest {
@@ -167,13 +168,13 @@ class IdentityTest {
         val revFox = launched(h)
         val anonymousId = revFox.currentCustomerId
         h.backend.customerHandler = { throw httpError(503) }
-        expectError("http_503") { revFox.setCustomer("alice") }
+        expectError(RevFoxErrorCode.HTTP_ERROR, httpStatus = 503) { revFox.setCustomer("alice") }
         assertEquals(anonymousId, revFox.currentCustomerId)
     }
 
     @Test fun emptyIdThrows() = runTest {
         val revFox = launched()
-        expectError("invalid_customer_id") { revFox.setCustomer("   ") }
+        expectError(RevFoxErrorCode.INVALID_CUSTOMER_ID) { revFox.setCustomer("   ") }
     }
 
     @Test fun clearMintsAFreshAnonymousCustomerWithoutTheNetwork() = runTest {
@@ -189,7 +190,7 @@ class IdentityTest {
 
     @Test fun anonymousClearThrows() = runTest {
         val revFox = launched()
-        expectError("already_anonymous") { revFox.clearCustomer() }
+        expectError(RevFoxErrorCode.ALREADY_ANONYMOUS) { revFox.clearCustomer() }
     }
 
     @Test fun lateLaunchSyncDoesNotOverwriteANewerCustomer() = runTest {
@@ -305,7 +306,7 @@ class PurchaseTest {
         val revFox = launched(h)
         val pkg = revFox.fetchPackage("default")
         assertEquals(listOf("pro:monthly"), pkg.products.map { it.id })
-        expectError("package_not_found") { revFox.fetchPackage("missing") }
+        expectError(RevFoxErrorCode.PACKAGE_NOT_FOUND) { revFox.fetchPackage("missing") }
     }
 
     @Test fun purchaseAppliesTheIntroductoryOfferAndAnonymousAccountId() = runTest {
@@ -343,7 +344,7 @@ class PurchaseTest {
         h.backend.purchaseHandler = { _, _ -> throw httpError(422) }
         h.storeClient.launchResult = StorePurchaseFlowResult.Purchased(listOf(storePurchase()))
         val product = revFox.fetchProducts(listOf("pro:monthly")).single()
-        expectError("http_422") { revFox.purchase(activity, product) }
+        expectError(RevFoxErrorCode.HTTP_ERROR, httpStatus = 422) { revFox.purchase(activity, product) }
     }
 
     @Test fun pendingAndCancelledAreResults() = runTest {
@@ -362,14 +363,14 @@ class PurchaseTest {
         val revFox = launched(h)
         val product = revFox.fetchProducts(listOf("pro:monthly")).single()
         val offer = product.introductoryOffer!!.copy(id = "gone")
-        expectError("offer_not_found") { revFox.purchase(activity, product, offer) }
+        expectError(RevFoxErrorCode.OFFER_NOT_FOUND) { revFox.purchase(activity, product, offer) }
     }
 
     @Test fun observerModeRefusesToPurchase() = runTest {
         val h = harness()
         val revFox = launched(h, configuration(finisher = RevFoxTransactionFinisher.MANUAL))
         val product = revFox.fetchProducts(listOf("pro:monthly")).single()
-        expectError("purchase_unavailable") { revFox.purchase(activity, product) }
+        expectError(RevFoxErrorCode.PURCHASE_UNAVAILABLE) { revFox.purchase(activity, product) }
     }
 
     @Test fun launchReplaysUncompletedPurchases() = runTest {

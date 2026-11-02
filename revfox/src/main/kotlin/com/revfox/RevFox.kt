@@ -104,7 +104,7 @@ public class RevFox internal constructor(
      * Configures the SDK. Call once, as early in launch as you can — typically
      * from `Application.onCreate`.
      *
-     * @throws RevFoxError if already initialized, or if [configuration] is
+     * @throws RevFoxException if already initialized, or if [configuration] is
      *   invalid.
      */
     public fun initialize(context: Context, configuration: RevFoxConfiguration) {
@@ -174,7 +174,7 @@ public class RevFox internal constructor(
      *
      * @return The customer as the backend sees them, including everything they
      *   are entitled to.
-     * @throws RevFoxError if the id is empty, or if the backend could not be
+     * @throws RevFoxException if the id is empty, or if the backend could not be
      *   reached or refused the change.
      */
     public suspend fun setCustomer(id: String): RevFoxCustomer {
@@ -182,7 +182,7 @@ public class RevFox internal constructor(
 
         val trimmed = id.trim()
         if (trimmed.isEmpty()) {
-            throw RevFoxError("invalid_customer_id", "A customer id cannot be empty.")
+            throw RevFoxException(RevFoxErrorCode.INVALID_CUSTOMER_ID, "A customer id cannot be empty.")
         }
 
         val current = currentIdentity() ?: throw notInitialized()
@@ -214,7 +214,7 @@ public class RevFox internal constructor(
      * waiting for the network. Purchases made from here on belong to a new
      * anonymous customer until you call [setCustomer] again.
      *
-     * @throws RevFoxError if nobody is signed in.
+     * @throws RevFoxException if nobody is signed in.
      */
     public fun clearCustomer() {
         val components = requireComponents()
@@ -223,7 +223,7 @@ public class RevFox internal constructor(
         if (current.isAnonymous) {
             // Minting a second anonymous identity would orphan whatever the
             // first one bought, with nothing left pointing at it.
-            throw RevFoxError("already_anonymous", "There is no signed-in customer to clear.")
+            throw RevFoxException(RevFoxErrorCode.ALREADY_ANONYMOUS, "There is no signed-in customer to clear.")
         }
 
         val transition = components.identityStore.signedOut()
@@ -481,7 +481,7 @@ public class RevFox internal constructor(
         response.benefitsByProduct?.let(components.benefitMap::merge)
 
         val pkg = response.packages.orEmpty().firstOrNull { it.packageIdentifier == id }
-            ?: throw RevFoxError("package_not_found", "No package \"$id\" is configured for this app and store.")
+            ?: throw RevFoxException(RevFoxErrorCode.PACKAGE_NOT_FOUND, "No package \"$id\" is configured for this app and store.")
 
         // Each product remembers the package it was shown in, so buying it
         // reports that package without the app passing it along.
@@ -535,7 +535,7 @@ public class RevFox internal constructor(
      *   identifier. Defaults to the current customer id when that id is one
      *   this SDK generated, since those are UUIDs precisely so they can be used
      *   here. Must not contain personal data.
-     * @throws RevFoxError when the store fails, or when the backend refuses
+     * @throws RevFoxException when the store fails, or when the backend refuses
      *   the purchase outright.
      */
     public suspend fun purchase(
@@ -548,8 +548,8 @@ public class RevFox internal constructor(
         val context = currentContext() ?: throw notInitialized()
 
         if (!context.completesPurchases) {
-            throw RevFoxError(
-                "purchase_unavailable",
+            throw RevFoxException(
+                RevFoxErrorCode.PURCHASE_UNAVAILABLE,
                 "purchase() drives Play Billing itself, which conflicts with " +
                     "transactionFinisher = MANUAL. Run your own purchase flow and report " +
                     "the result with submitTransaction().",
@@ -559,10 +559,10 @@ public class RevFox internal constructor(
         val store = components.dependencies.storeClient
         val playId = product.id.substringBefore(':')
         val details = store.productDetails(listOf(playId)).firstOrNull { it.productId == playId }
-            ?: throw RevFoxError(
-                "product_not_found",
+            ?: throw RevFoxException(
+                RevFoxErrorCode.PRODUCT_NOT_FOUND,
                 "Google Play does not know a product \"${product.id}\".",
-                mapOf("productId" to product.id),
+                productId = product.id,
             )
 
         val offerToken = when (details.type) {
@@ -570,18 +570,19 @@ public class RevFox internal constructor(
             StoreProductType.SUBS -> {
                 val basePlanId = product.id.substringAfter(':', missingDelimiterValue = "")
                 val basePlan = details.subscriptionOffers.firstOrNull { it.basePlanId == basePlanId && it.offerId == null }
-                    ?: throw RevFoxError(
-                        "product_not_found",
+                    ?: throw RevFoxException(
+                        RevFoxErrorCode.PRODUCT_NOT_FOUND,
                         "Google Play does not know a base plan \"${product.id}\".",
-                        mapOf("productId" to product.id),
+                        productId = product.id,
                     )
                 val offers = details.offersFor(basePlanId)
                 val chosen = if (offer != null) {
                     offers.firstOrNull { it.offerId == offer.id }
-                        ?: throw RevFoxError(
-                            "offer_not_found",
+                        ?: throw RevFoxException(
+                            RevFoxErrorCode.OFFER_NOT_FOUND,
                             "The customer is not eligible for offer \"${offer.id}\" on \"${product.id}\".",
-                            mapOf("productId" to product.id, "offerId" to offer.id.orEmpty()),
+                            productId = product.id,
+                            offerId = offer.id,
                         )
                 } else {
                     offers.firstOrNull() ?: basePlan
@@ -597,18 +598,22 @@ public class RevFox internal constructor(
         return when (val result = store.launchPurchase(activity, details, offerToken, accountId)) {
             StorePurchaseFlowResult.Cancelled -> RevFoxPurchaseResult.UserCancelled
 
-            is StorePurchaseFlowResult.Failed -> throw RevFoxError(
+            is StorePurchaseFlowResult.Failed -> throw RevFoxException(
                 result.error.code,
-                result.error.message,
-                result.error.userInfo + ("productId" to product.id),
+                result.error.message.orEmpty(),
+                cause = result.error.cause,
+                httpStatus = result.error.httpStatus,
+                playResponseCode = result.error.playResponseCode,
+                playDebugMessage = result.error.playDebugMessage,
+                productId = product.id,
             )
 
             is StorePurchaseFlowResult.Purchased -> {
                 val purchase = result.purchases.firstOrNull { it.playProductId == playId }
-                    ?: throw RevFoxError(
-                        "purchase_failed",
+                    ?: throw RevFoxException(
+                        RevFoxErrorCode.PURCHASE_FAILED,
                         "Google Play finished without a purchase for \"${product.id}\".",
-                        mapOf("productId" to product.id),
+                        productId = product.id,
                     )
                 if (purchase.isPending) {
                     // A payment that needs the customer to act. The purchase
@@ -639,10 +644,10 @@ public class RevFox internal constructor(
 
         val storePurchase = StorePurchase.from(purchase)
         if (storePurchase.isPending) {
-            throw RevFoxError(
-                "purchase_pending",
+            throw RevFoxException(
+                RevFoxErrorCode.PURCHASE_PENDING,
                 "The purchase is awaiting payment. Submit it once its state is PURCHASED.",
-                mapOf("orderId" to storePurchase.orderId.orEmpty()),
+                orderId = storePurchase.orderId,
             )
         }
 
@@ -678,7 +683,7 @@ public class RevFox internal constructor(
      * @return The customer as the backend sees them once every purchase that
      *   could be linked has been. A customer with no purchases means Play
      *   reported nothing to restore, which is an answer rather than a failure.
-     * @throws RevFoxError when nothing could be linked at all, or when the
+     * @throws RevFoxException when nothing could be linked at all, or when the
      *   purchases were linked but the resulting customer could not be read
      *   back. Calling it again is safe in both cases.
      */
@@ -858,12 +863,12 @@ public class RevFox internal constructor(
                 environment = components.dependencies.environment,
                 attributes = attributes.ifEmpty { null },
             )
-        } catch (e: RevFoxError) {
+        } catch (e: RevFoxException) {
             throw e
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            // Every failure the public API reports is a RevFoxError.
+            // Every failure the public API reports is a RevFoxException.
             throw networkFailure(e)
         }
         components.attributeStore.markSynced(attributes, identity.id)
@@ -892,7 +897,7 @@ public class RevFox internal constructor(
 
         val result = try {
             components.restorer.carryOver(previousId, context)
-        } catch (e: RevFoxError) {
+        } catch (e: RevFoxException) {
             log.error { "could not carry purchases over from $previousId: ${e.code} ${e.message}" }
             return null
         }
@@ -901,7 +906,7 @@ public class RevFox internal constructor(
 
         return try {
             requestCustomer(Transition.Unchanged(identity)).also { apply(it, identity) }
-        } catch (e: RevFoxError) {
+        } catch (e: RevFoxException) {
             log.error { "could not read the customer back after carrying purchases over: ${e.code}" }
             null
         }
@@ -932,7 +937,7 @@ public class RevFox internal constructor(
                 if (pendingAttributes(transition, requireComponents()).isEmpty()) continue
                 try {
                     apply(requestCustomer(transition), identity)
-                } catch (e: RevFoxError) {
+                } catch (e: RevFoxException) {
                     // Still pending; the next launch or foreground sends it.
                     log.warn { "attribute sync failed: ${e.code} ${e.message}" }
                 }
@@ -954,7 +959,7 @@ public class RevFox internal constructor(
         scope.launch {
             try {
                 apply(requestCustomer(transition), transition.identity)
-            } catch (e: RevFoxError) {
+            } catch (e: RevFoxException) {
                 // Offline or backend failure is not fatal — the cached snapshot
                 // stays in place and the backend catches up on a later sync.
                 log.error { "customer sync failed: ${e.code} ${e.message}" }
@@ -1026,8 +1031,8 @@ public class RevFox internal constructor(
         customerState.value = null
     }
 
-    private fun notInitialized() = RevFoxError("not_initialized", "Call RevFox.shared.initialize first.")
+    private fun notInitialized() = RevFoxException(RevFoxErrorCode.NOT_INITIALIZED, "Call RevFox.shared.initialize first.")
 
-    private fun alreadyInitialized() = RevFoxError("already_initialized", "RevFox is already initialized.")
+    private fun alreadyInitialized() = RevFoxException(RevFoxErrorCode.ALREADY_INITIALIZED, "RevFox is already initialized.")
 
 }

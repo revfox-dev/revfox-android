@@ -33,40 +33,40 @@ public data class RevFoxConfiguration @JvmOverloads constructor(
 
     internal fun validate() {
         if (apiKey.isBlank()) {
-            throw RevFoxError("invalid_api_key", "API key must not be empty.")
+            throw RevFoxException(RevFoxErrorCode.INVALID_API_KEY, "API key must not be empty.")
         }
 
         val uri = try {
             URI(baseUrl)
         } catch (e: Exception) {
-            throw RevFoxError("invalid_base_url", "baseUrl is not a valid URL.")
+            throw RevFoxException(RevFoxErrorCode.INVALID_BASE_URL, "baseUrl is not a valid URL.")
         }
 
         when (uri.scheme?.lowercase()) {
             "https" -> Unit
             "http" -> if (!allowInsecure) {
-                throw RevFoxError(
-                    "insecure_url",
+                throw RevFoxException(
+                    RevFoxErrorCode.INSECURE_URL,
                     "http baseUrl requires allowInsecure = true (use only for local dev).",
                 )
             }
-            null -> throw RevFoxError(
-                "invalid_base_url",
+            null -> throw RevFoxException(
+                RevFoxErrorCode.INVALID_BASE_URL,
                 "baseUrl must have a scheme (https or http).",
             )
-            else -> throw RevFoxError(
-                "invalid_base_url",
+            else -> throw RevFoxException(
+                RevFoxErrorCode.INVALID_BASE_URL,
                 "baseUrl scheme must be https (or http with allowInsecure).",
             )
         }
 
         if (uri.host.isNullOrEmpty()) {
-            throw RevFoxError("invalid_base_url", "baseUrl must have a host.")
+            throw RevFoxException(RevFoxErrorCode.INVALID_BASE_URL, "baseUrl must have a host.")
         }
 
         if (customerId != null && customerId.isBlank()) {
-            throw RevFoxError(
-                "invalid_customer_id",
+            throw RevFoxException(
+                RevFoxErrorCode.INVALID_CUSTOMER_ID,
                 "customerId must not be empty or whitespace.",
             )
         }
