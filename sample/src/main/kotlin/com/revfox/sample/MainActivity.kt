@@ -231,7 +231,10 @@ private fun BasePlanRow(model: ExampleViewModel, basePlan: RevFoxBasePlan) {
         Button(
             onClick = { scope.launch { model.purchase(activity, basePlan) } },
             enabled = model.purchasingProductId == null,
-        ) { Text("Buy ${basePlan.price.formatted}") }
+        ) {
+            val first = basePlan.offers.firstOrNull()
+            Text(if (first == null) "Buy ${basePlan.price.formatted}" else "Buy (first eligible offer: ${first.id})")
+        }
         basePlan.offers.forEach { offer ->
             Caption("offer ${offer.id}${offer.tags.takeIf { it.isNotEmpty() }?.joinToString(prefix = " [", postfix = "]").orEmpty()}")
             Caption(offer.describe())
