@@ -2,6 +2,7 @@ package com.revfox.internal
 
 import android.app.Activity
 import com.android.billingclient.api.Purchase
+import com.revfox.RevFoxBasePlan
 import com.revfox.RevFoxConfiguration
 import com.revfox.RevFoxCustomer
 import com.revfox.RevFoxErrorCode
@@ -13,7 +14,7 @@ import com.revfox.RevFoxPurchaseResult
 import com.revfox.RevFoxTransactionFinisher
 import com.revfox.internal.attributes.AttributeKey
 import com.revfox.internal.attributes.AttributeStore
-import com.revfox.internal.billing.StoreProductType
+import com.revfox.internal.billing.StoreProductDetails
 import com.revfox.internal.billing.StorePurchase
 import com.revfox.internal.billing.StorePurchaseFlowResult
 import com.revfox.internal.billing.offersFor
@@ -219,30 +220,97 @@ internal class RevFoxEngine(
         return RevFoxPackage(
             id = pkg.packageIdentifier,
             displayName = pkg.packageDisplayName,
-            products = fetchProducts(pkg.storeIds.orEmpty()).map { it.copy(packageId = pkg.packageIdentifier) },
+            products = fetchProducts(pkg.storeIds.orEmpty()).map { it.inPackage(pkg.packageIdentifier) },
         )
     }
 
     suspend fun fetchProducts(ids: List<String>): List<RevFoxProduct> {
         if (ids.isEmpty()) return emptyList()
 
-        val details = dependencies.storeClient.productDetails(ids.map { it.substringBefore(':') })
-        val products = details.flatMap { it.toPublic(configuration.consumableProductIds) }
+        val available = dependencies.storeClient.productDetails(ids.map { it.substringBefore(':') })
+            .mapNotNull { it.toPublic(configuration.consumableProductIds) }
+            .associateBy { it.id }
 
-        return ids.flatMap { id ->
-            if (':' in id) {
-                products.filter { it.id == id }
-            } else {
-                products.filter { it.id == id || it.subscriptionGroupId == id }
+        val selected = LinkedHashMap<String, RevFoxProduct>()
+        for (id in ids) {
+            val playId = id.substringBefore(':')
+            val basePlanId = if (':' in id) id.substringAfter(':') else null
+            selected[playId] = when (val product = available[playId] ?: continue) {
+                is RevFoxProduct.OneTime -> product.takeIf { basePlanId == null } ?: continue
+                is RevFoxProduct.Subscription -> {
+                    val requested = product.basePlans.filter { basePlanId == null || it.id == basePlanId }
+                    if (requested.isEmpty()) continue
+                    val earlier = (selected[playId] as RevFoxProduct.Subscription?)?.basePlans.orEmpty()
+                    product.copy(basePlans = (earlier + requested).distinctBy { it.id })
+                }
             }
-        }.distinctBy { it.id }
+        }
+        return selected.values.toList()
     }
 
     suspend fun purchase(
         activity: Activity,
-        product: RevFoxProduct,
+        product: RevFoxProduct.OneTime,
+        obfuscatedAccountId: String?,
+    ): RevFoxPurchaseResult = launchPurchase(
+        activity,
+        playId = product.id,
+        storeId = product.id,
+        packageId = product.packageId,
+        obfuscatedAccountId = obfuscatedAccountId,
+    ) { null }
+
+    suspend fun purchase(
+        activity: Activity,
+        basePlan: RevFoxBasePlan,
         offer: RevFoxOffer?,
         obfuscatedAccountId: String?,
+    ): RevFoxPurchaseResult {
+        val storeId = basePlan.storeId
+        val offerNotFound = { offerId: String ->
+            RevFoxException(
+                RevFoxErrorCode.OFFER_NOT_FOUND,
+                "The customer is not eligible for offer \"$offerId\" on \"$storeId\".",
+                productId = storeId,
+                offerId = offerId,
+            )
+        }
+        return launchPurchase(
+            activity,
+            playId = basePlan.productId,
+            storeId = storeId,
+            packageId = basePlan.packageId,
+            obfuscatedAccountId = obfuscatedAccountId,
+        ) { details ->
+            if (offer != null && basePlan.offers.none { it.id == offer.id }) throw offerNotFound(offer.id)
+            val base = details.subscriptionOffers.firstOrNull { it.basePlanId == basePlan.id && it.offerId == null }
+                ?: throw RevFoxException(
+                    RevFoxErrorCode.PRODUCT_NOT_FOUND,
+                    "Google Play does not know a base plan \"$storeId\".",
+                    productId = storeId,
+                )
+            // Tokens come from what Play says now; the plan may have been fetched long ago.
+            val offers = details.offersFor(basePlan.id)
+            val chosen = if (offer != null) {
+                offers.firstOrNull { it.offerId == offer.id } ?: throw offerNotFound(offer.id)
+            } else {
+                offers.firstOrNull() ?: base
+            }
+            chosen.offerToken
+        }
+    }
+
+    /**
+     * @param storeId What the purchase is recorded under: the Play product id,
+     *   or `productId:basePlanId` for a subscription.
+     */
+    private suspend fun launchPurchase(
+        activity: Activity,
+        playId: String,
+        storeId: String,
+        packageId: String?,
+        obfuscatedAccountId: String?,
+        offerToken: (StoreProductDetails) -> String?,
     ): RevFoxPurchaseResult {
         val context = currentContext()
 
@@ -256,39 +324,13 @@ internal class RevFoxEngine(
         }
 
         val storeClient = dependencies.storeClient
-        val playId = product.id.substringBefore(':')
         val details = storeClient.productDetails(listOf(playId)).firstOrNull { it.productId == playId }
             ?: throw RevFoxException(
                 RevFoxErrorCode.PRODUCT_NOT_FOUND,
-                "Google Play does not know a product \"${product.id}\".",
-                productId = product.id,
+                "Google Play does not know a product \"$storeId\".",
+                productId = storeId,
             )
-
-        val offerToken = when (details.type) {
-            StoreProductType.INAPP -> null
-            StoreProductType.SUBS -> {
-                val basePlanId = product.id.substringAfter(':', missingDelimiterValue = "")
-                val basePlan = details.subscriptionOffers.firstOrNull { it.basePlanId == basePlanId && it.offerId == null }
-                    ?: throw RevFoxException(
-                        RevFoxErrorCode.PRODUCT_NOT_FOUND,
-                        "Google Play does not know a base plan \"${product.id}\".",
-                        productId = product.id,
-                    )
-                val offers = details.offersFor(basePlanId)
-                val chosen = if (offer != null) {
-                    offers.firstOrNull { it.offerId == offer.id }
-                        ?: throw RevFoxException(
-                            RevFoxErrorCode.OFFER_NOT_FOUND,
-                            "The customer is not eligible for offer \"${offer.id}\" on \"${product.id}\".",
-                            productId = product.id,
-                            offerId = offer.id,
-                        )
-                } else {
-                    offers.firstOrNull() ?: basePlan
-                }
-                chosen.offerToken
-            }
-        }
+        val token = offerToken(details)
 
         // An anonymous id is generated as a bare UUID so it can travel to Play
         // here, which is what lets a purchase be matched back to this install.
@@ -299,25 +341,25 @@ internal class RevFoxEngine(
         // the purchase is matched to nobody.
         store.flush()
 
-        return when (val result = storeClient.launchPurchase(activity, details, offerToken, accountId)) {
+        return when (val result = storeClient.launchPurchase(activity, details, token, accountId)) {
             StorePurchaseFlowResult.Cancelled -> RevFoxPurchaseResult.UserCancelled
 
-            is StorePurchaseFlowResult.Failed -> throw result.error.forProduct(product.id)
+            is StorePurchaseFlowResult.Failed -> throw result.error.forProduct(storeId)
 
             is StorePurchaseFlowResult.Purchased -> {
                 val purchase = result.purchases.firstOrNull { it.playProductId == playId }
                     ?: throw RevFoxException(
                         RevFoxErrorCode.PURCHASE_FAILED,
-                        "Google Play finished without a purchase for \"${product.id}\".",
-                        productId = product.id,
+                        "Google Play finished without a purchase for \"$storeId\".",
+                        productId = storeId,
                     )
                 if (purchase.isPending) {
                     // The purchase arrives later through the update listener,
                     // and is reported with its package then.
-                    submitter.notePendingPurchase(purchase, context.customerId, product.packageId)
+                    submitter.notePendingPurchase(purchase, context.customerId, packageId)
                     RevFoxPurchaseResult.Pending
                 } else {
-                    record(purchase.copy(productId = product.id), context, presentedPackageId = product.packageId)
+                    record(purchase.copy(productId = storeId), context, presentedPackageId = packageId)
                 }
             }
         }
@@ -579,6 +621,14 @@ internal class RevFoxEngine(
 
         customerState.value = null
     }
+}
+
+private fun RevFoxProduct.inPackage(packageId: String): RevFoxProduct = when (this) {
+    is RevFoxProduct.OneTime -> copy(packageId = packageId)
+    is RevFoxProduct.Subscription -> copy(
+        packageId = packageId,
+        basePlans = basePlans.map { it.copy(packageId = packageId) },
+    )
 }
 
 private fun RevFoxException.forProduct(productId: String) = RevFoxException(

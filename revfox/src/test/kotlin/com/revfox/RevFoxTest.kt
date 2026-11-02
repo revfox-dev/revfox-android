@@ -391,47 +391,103 @@ class PurchaseTest {
         storeClient.products = listOf(subscription(offers = listOf(basePlan("monthly"), trial("monthly"))))
     }
 
+    private suspend fun monthly(): RevFoxBasePlan =
+        (RevFox.fetchProducts(listOf("pro:monthly")).single() as RevFoxProduct.Subscription).basePlans.single()
+
     @Test fun fetchProductsFollowsTheRequestedIds() = runTest {
         val h = harness()
         h.storeClient.products += subscription(id = "max", offers = listOf(basePlan("monthly"), basePlan("yearly", "P1Y")))
+        h.storeClient.products += oneTime()
         launched(h)
-        val ids = RevFox.fetchProducts(listOf("max", "pro:monthly", "unknown")).map { it.id }
-        assertEquals(listOf("max:monthly", "max:yearly", "pro:monthly"), ids)
+        val products = RevFox.fetchProducts(listOf("max", "coins", "pro:monthly", "unknown", "pro:missing"))
+        assertEquals(listOf("max", "coins", "pro"), products.map { it.id })
+        assertEquals(
+            listOf("max:monthly", "max:yearly"),
+            (products[0] as RevFoxProduct.Subscription).basePlans.map { it.storeId },
+        )
+        assertTrue(products[1] is RevFoxProduct.OneTime)
+        assertEquals(listOf("monthly"), (products[2] as RevFoxProduct.Subscription).basePlans.map { it.id })
+    }
+
+    @Test fun requestingTwoBasePlansOfOneSubscriptionReturnsOneProduct() = runTest {
+        val h = harness()
+        h.storeClient.products += subscription(id = "max", offers = listOf(basePlan("monthly"), basePlan("yearly", "P1Y")))
+        launched(h)
+        val product = RevFox.fetchProducts(listOf("max:yearly", "max:monthly")).single() as RevFoxProduct.Subscription
+        assertEquals(listOf("yearly", "monthly"), product.basePlans.map { it.id })
     }
 
     @Test fun fetchPackageResolvesStoreIds() = runTest {
         val h = harness()
+        h.storeClient.products = listOf(subscription(offers = listOf(basePlan("monthly"), basePlan("yearly", "P1Y"))), oneTime())
         h.backend.packagesHandler = {
             com.revfox.internal.networking.PackagesResponse(
-                packages = listOf(com.revfox.internal.networking.PackageResponse("default", "Default", listOf("pro:monthly"))),
+                packages = listOf(
+                    com.revfox.internal.networking.PackageResponse("default", "Default", listOf("pro:monthly", "coins")),
+                ),
                 benefitsByProduct = mapOf("pro:monthly" to listOf("pro")),
             )
         }
         launched(h)
         val pkg = RevFox.fetchPackage("default")
-        assertEquals(listOf("pro:monthly"), pkg.products.map { it.id })
+        assertEquals(listOf("pro", "coins"), pkg.products.map { it.id })
+        assertTrue(pkg.products.all { it.packageId == "default" })
+        val plan = (pkg.products[0] as RevFoxProduct.Subscription).basePlans.single()
+        assertEquals("monthly", plan.id)
+        assertEquals("default", plan.packageId)
         expectError(RevFoxErrorCode.PACKAGE_NOT_FOUND) { RevFox.fetchPackage("missing") }
     }
 
-    @Test fun purchaseAppliesTheIntroductoryOfferAndAnonymousAccountId() = runTest {
+    @Test fun purchaseAppliesTheFirstEligibleOfferAndAnonymousAccountId() = runTest {
         val h = harness()
         launched(h)
         h.storeClient.launchResult = StorePurchaseFlowResult.Purchased(listOf(storePurchase()))
-        val product = RevFox.fetchProducts(listOf("pro:monthly")).single()
 
-        val result = RevFox.purchase(activity, product)
+        val result = RevFox.purchase(activity, monthly())
 
         assertTrue(result is RevFoxPurchaseResult.Success)
         assertEquals(Triple("pro", "token-monthly-trial", RevFox.customerId), h.storeClient.launches.single())
         assertEquals(listOf("token-1" to false), h.storeClient.completed)
     }
 
+    @Test fun purchaseWithoutOffersUsesTheBasePlan() = runTest {
+        val h = harness()
+        h.storeClient.products = listOf(subscription())
+        launched(h)
+        RevFox.purchase(activity, monthly())
+        assertEquals("token-monthly", h.storeClient.launches.single().second)
+    }
+
+    @Test fun purchaseAppliesTheNamedOffer() = runTest {
+        val h = harness()
+        h.storeClient.products = listOf(subscription(offers = listOf(basePlan("monthly"), trial("monthly"), trial("monthly", "winback"))))
+        launched(h)
+        val plan = monthly()
+        RevFox.purchase(activity, plan, plan.offers.first { it.id == "winback" })
+        assertEquals("token-monthly-winback", h.storeClient.launches.single().second)
+    }
+
+    @Test fun oneTimePurchase() = runTest {
+        val h = harness()
+        h.storeClient.products = listOf(oneTime())
+        launched(h, configuration(customerId = "alice", consumables = setOf("coins")))
+        h.backend.purchaseHandler = { c, _ -> purchaseResponse(c, "GPA.token-1", productId = "coins") }
+        h.storeClient.launchResult = StorePurchaseFlowResult.Purchased(listOf(storePurchase(productId = "coins")))
+        val product = RevFox.fetchProducts(listOf("coins")).single() as RevFoxProduct.OneTime
+
+        val result = RevFox.purchase(activity, product, obfuscatedAccountId = "account-7")
+
+        assertTrue(result is RevFoxPurchaseResult.Success)
+        assertEquals(Triple("coins", null, "account-7"), h.storeClient.launches.single())
+        assertEquals(listOf("coins"), h.backend.purchaseProductIds)
+        assertEquals(listOf("token-1" to true), h.storeClient.completed)
+    }
+
     @Test fun ledgerIsWrittenBeforeCompleting() = runTest {
         val h = harness()
         launched(h)
         h.storeClient.launchResult = StorePurchaseFlowResult.Purchased(listOf(storePurchase()))
-        val product = RevFox.fetchProducts(listOf("pro:monthly")).single()
-        RevFox.purchase(activity, product)
+        RevFox.purchase(activity, monthly())
         assertTrue(h.storeClient.ledgerAtComplete.single()!!.contains("token-1"))
     }
 
@@ -440,9 +496,8 @@ class PurchaseTest {
         launched(h, configuration(customerId = "alice"))
         h.backend.purchaseHandler = { _, _ -> throw IOException() }
         h.storeClient.launchResult = StorePurchaseFlowResult.Purchased(listOf(storePurchase()))
-        val product = RevFox.fetchProducts(listOf("pro:monthly")).single()
 
-        val result = RevFox.purchase(activity, product) as RevFoxPurchaseResult.Success
+        val result = RevFox.purchase(activity, monthly()) as RevFoxPurchaseResult.Success
 
         assertEquals("pro:monthly", result.transaction.productId)
         assertEquals("pro:monthly", result.customer.purchases.single().productId)
@@ -456,34 +511,35 @@ class PurchaseTest {
         launched(h)
         h.backend.purchaseHandler = { _, _ -> throw httpError(422) }
         h.storeClient.launchResult = StorePurchaseFlowResult.Purchased(listOf(storePurchase()))
-        val product = RevFox.fetchProducts(listOf("pro:monthly")).single()
-        expectError(RevFoxErrorCode.HTTP_ERROR, httpStatus = 422) { RevFox.purchase(activity, product) }
+        val plan = monthly()
+        expectError(RevFoxErrorCode.HTTP_ERROR, httpStatus = 422) { RevFox.purchase(activity, plan) }
     }
 
     @Test fun pendingAndCancelledAreResults() = runTest {
         val h = harness()
         launched(h)
-        val product = RevFox.fetchProducts(listOf("pro:monthly")).single()
+        val plan = monthly()
         h.storeClient.launchResult = StorePurchaseFlowResult.Purchased(listOf(storePurchase(isPending = true)))
-        assertEquals(RevFoxPurchaseResult.Pending, RevFox.purchase(activity, product))
+        assertEquals(RevFoxPurchaseResult.Pending, RevFox.purchase(activity, plan))
         h.storeClient.launchResult = StorePurchaseFlowResult.Cancelled
-        assertEquals(RevFoxPurchaseResult.UserCancelled, RevFox.purchase(activity, product))
+        assertEquals(RevFoxPurchaseResult.UserCancelled, RevFox.purchase(activity, plan))
         assertTrue(h.backend.purchaseCalls.isEmpty())
     }
 
     @Test fun anIneligibleOfferThrows() = runTest {
         val h = harness()
         launched(h)
-        val product = RevFox.fetchProducts(listOf("pro:monthly")).single()
-        val offer = product.introductoryOffer!!.copy(id = "gone")
-        expectError(RevFoxErrorCode.OFFER_NOT_FOUND) { RevFox.purchase(activity, product, offer) }
+        val plan = monthly()
+        val offer = plan.offers.first().copy(id = "gone")
+        expectError(RevFoxErrorCode.OFFER_NOT_FOUND) { RevFox.purchase(activity, plan, offer) }
+        assertTrue(h.storeClient.launches.isEmpty())
     }
 
     @Test fun observerModeRefusesToPurchase() = runTest {
         val h = harness()
         launched(h, configuration(finisher = RevFoxTransactionFinisher.MANUAL))
-        val product = RevFox.fetchProducts(listOf("pro:monthly")).single()
-        expectError(RevFoxErrorCode.PURCHASE_UNAVAILABLE) { RevFox.purchase(activity, product) }
+        val plan = monthly()
+        expectError(RevFoxErrorCode.PURCHASE_UNAVAILABLE) { RevFox.purchase(activity, plan) }
     }
 
     @Test fun launchReplaysUncompletedPurchases() = runTest {

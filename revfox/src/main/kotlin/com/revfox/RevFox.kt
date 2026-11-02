@@ -171,26 +171,27 @@ public object RevFox {
      * Resolves a package configured on the RevFox dashboard into the products
      * Google Play can actually sell right now.
      *
-     * The backend answers with the store product ids attached to the package;
-     * the metadata (title, price, offers) always comes from Play, so a paywall
-     * never shows a price the store disagrees with. Each product remembers the
-     * package, so buying it reports that package without the app passing it
-     * along.
+     * The backend answers with the store ids attached to the package; the
+     * metadata (title, price, offers) always comes from Play, so a paywall
+     * never shows a price the store disagrees with. A subscription lists only
+     * the base plans the package names. Each product and base plan remembers
+     * the package, so buying it reports that package without the app passing
+     * it along.
      */
     public suspend fun fetchPackage(id: String): RevFoxPackage = requireEngine().fetchPackage(id)
 
     /**
-     * Fetches products from Google Play. Ids the store does not know about
-     * are dropped, so the result can be shorter than [ids] — order follows
-     * [ids].
+     * Fetches products from Google Play, one per Play product id, in the order
+     * of [ids]. Ids the store does not know about are dropped.
      *
-     * A subscription id may name one base plan, `productId:basePlanId`, or the
-     * whole subscription, which returns every base plan it has.
+     * A subscription id may name the whole subscription, which returns every
+     * base plan, or one base plan as `productId:basePlanId`, which returns the
+     * subscription with only the base plans named.
      */
     public suspend fun fetchProducts(ids: List<String>): List<RevFoxProduct> = requireEngine().fetchProducts(ids)
 
     /**
-     * Buys a product and reports it to the backend.
+     * Buys a one-time product and reports it to the backend.
      *
      * Google Play is the authority on whether a purchase happened. Once it
      * approves one, this returns [RevFoxPurchaseResult.Success] even if the
@@ -201,9 +202,6 @@ public object RevFox {
      *
      * @param activity The activity Play shows its purchase sheet over.
      * @param product A product from [fetchProducts] or [fetchPackage].
-     * @param offer One of the product's offers. Defaults to its
-     *   [RevFoxProduct.introductoryOffer], when the customer is eligible for
-     *   one.
      * @param obfuscatedAccountId Ties the purchase to your own account
      *   identifier. Defaults to the current customer id when that id is one
      *   this SDK generated, since those are UUIDs precisely so they can be used
@@ -213,10 +211,30 @@ public object RevFox {
      */
     public suspend fun purchase(
         activity: Activity,
-        product: RevFoxProduct,
+        product: RevFoxProduct.OneTime,
+        obfuscatedAccountId: String? = null,
+    ): RevFoxPurchaseResult = requireEngine().purchase(activity, product, obfuscatedAccountId)
+
+    /**
+     * Subscribes to a base plan and reports it to the backend. Reports the
+     * same way as buying a one-time product.
+     *
+     * @param activity The activity Play shows its purchase sheet over.
+     * @param basePlan A base plan of a product from [fetchProducts] or
+     *   [fetchPackage].
+     * @param offer One of [RevFoxBasePlan.offers]. Defaults to the first, or
+     *   the base plan alone when the customer is eligible for none.
+     * @param obfuscatedAccountId As for the one-time purchase.
+     * @throws RevFoxException with [RevFoxErrorCode.OFFER_NOT_FOUND] when the
+     *   customer is not eligible for [offer]; when the store fails; or when the
+     *   backend refuses the purchase outright.
+     */
+    public suspend fun purchase(
+        activity: Activity,
+        basePlan: RevFoxBasePlan,
         offer: RevFoxOffer? = null,
         obfuscatedAccountId: String? = null,
-    ): RevFoxPurchaseResult = requireEngine().purchase(activity, product, offer, obfuscatedAccountId)
+    ): RevFoxPurchaseResult = requireEngine().purchase(activity, basePlan, offer, obfuscatedAccountId)
 
     /**
      * Reports a purchase your own code obtained from Play Billing.
