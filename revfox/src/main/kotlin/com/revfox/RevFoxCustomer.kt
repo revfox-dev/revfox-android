@@ -1,6 +1,8 @@
 package com.revfox
 
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonNames
 
 @Serializable
 public data class RevFoxCustomer(
@@ -10,6 +12,7 @@ public data class RevFoxCustomer(
     val purchases: List<RevFoxOwnedPurchase>,
 )
 
+@OptIn(ExperimentalSerializationApi::class)
 @Serializable
 public data class RevFoxOwnedPurchase(
     val id: String,
@@ -24,11 +27,11 @@ public data class RevFoxOwnedPurchase(
     val isActive: Boolean,
     val willRenew: Boolean,
     val inGracePeriod: Boolean,
-    val purchasedAtMillis: Long,
-    val renewedAtMillis: Long?,
-    val expiresAtMillis: Long?,
-    val unsubscribedAtMillis: Long?,
-    val billingIssueDetectedAtMillis: Long?,
+    @JsonNames("purchasedAt") val purchasedAtMillis: Long,
+    @JsonNames("renewedAt") val renewedAtMillis: Long?,
+    @JsonNames("expiresAt") val expiresAtMillis: Long?,
+    @JsonNames("unsubscribedAt") val unsubscribedAtMillis: Long?,
+    @JsonNames("billingIssueDetectedAt") val billingIssueDetectedAtMillis: Long?,
 )
 
 /**

@@ -28,7 +28,7 @@ class ExampleViewModel(application: Application) : AndroidViewModel(application)
 
     var baseUrl by mutableStateOf(BuildConfig.REVFOX_BASE_URL)
     var apiKey by mutableStateOf(BuildConfig.REVFOX_API_KEY)
-    var customerId by mutableStateOf("")
+    var configuredCustomerId by mutableStateOf("")
     var logLevel by mutableStateOf(RevFoxLogLevel.VERBOSE)
 
     /**
@@ -55,7 +55,7 @@ class ExampleViewModel(application: Application) : AndroidViewModel(application)
 
     // Read on every recomposition; the status line changes whenever they do.
     val isInitialized: Boolean get() = RevFox.isInitialized
-    val currentCustomerId: String? get() = RevFox.customerId
+    val customerId: String? get() = RevFox.customerId
 
     init {
         // Everything the SDK has to say, including every request and response.
@@ -88,7 +88,7 @@ class ExampleViewModel(application: Application) : AndroidViewModel(application)
                 RevFoxConfiguration(
                     apiKey = apiKey.trim(),
                     baseUrl = baseUrl.trim(),
-                    customerId = customerId.trim().ifEmpty { null },
+                    customerId = configuredCustomerId.trim().ifEmpty { null },
                     allowInsecure = true,
                     environment = environment,
                 ),

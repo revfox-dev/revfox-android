@@ -20,7 +20,7 @@ import kotlinx.coroutines.launch
 internal class PurchaseObserver(
     private val store: StoreClient,
     private val submitter: PurchaseSubmitter,
-    private val context: () -> PurchaseContext?,
+    private val context: () -> PurchaseContext,
     private val onCustomer: (RevFoxCustomer) -> Unit,
 ) {
     private var listener: Job? = null
@@ -44,8 +44,7 @@ internal class PurchaseObserver(
      * this SDK's business.
      */
     suspend fun replayUncompleted() {
-        val context = context() ?: return
-        if (!context.completesPurchases) return
+        if (!context().completesPurchases) return
 
         val pending = store.uncompleted()
         if (pending.isEmpty()) return
@@ -61,16 +60,13 @@ internal class PurchaseObserver(
     }
 
     private suspend fun handle(purchase: StorePurchase, source: String) {
-        // Not initialized, or identity not resolved yet. Play will offer the
-        // purchase again, so dropping it here loses nothing.
-        val context = context() ?: return
-
         if (purchase.isPending) {
             // Money has not moved yet. Play delivers it again once it has.
             log.info { "purchase ${purchase.describe()} from $source is awaiting payment" }
             return
         }
 
+        val context = context()
         val outcome = submitter.submit(
             purchase,
             customerId = context.customerId,

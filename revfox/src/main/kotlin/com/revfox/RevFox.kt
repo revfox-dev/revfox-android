@@ -222,8 +222,9 @@ public object RevFox {
      * @param activity The activity Play shows its purchase sheet over.
      * @param basePlan A base plan of a product from [fetchProducts] or
      *   [fetchPackage].
-     * @param offer One of [RevFoxBasePlan.offers]. Defaults to the first, or
-     *   the base plan alone when the customer is eligible for none.
+     * @param offer One of [RevFoxBasePlan.offers]. Defaults to the first
+     *   eligible offer Play currently lists for the base plan, or the base plan
+     *   alone when there is none.
      * @param obfuscatedAccountId As for the one-time purchase.
      * @throws RevFoxException with [RevFoxErrorCode.OFFER_NOT_FOUND] when the
      *   customer is not eligible for [offer]; when the store fails; or when the

@@ -57,6 +57,11 @@ public enum class RevFoxErrorCode {
     BACKEND_ERROR,
     ;
 
-    /** The snake_case string this code was reported as before typed codes existed. */
+    /**
+     * This code in snake_case, the form the backend's error codes take. Before
+     * typed codes existed the SDK reported this string, except for [HTTP_ERROR]
+     * (reported as `http_<status>`) and [BACKEND_ERROR] (reported as the
+     * backend's own code).
+     */
     public val wireName: String = name.lowercase()
 }

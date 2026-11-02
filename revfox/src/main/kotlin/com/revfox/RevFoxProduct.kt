@@ -51,7 +51,9 @@ public data class RevFoxBasePlan(
     val isPrepaid: Boolean,
     /**
      * The offers the customer is eligible for, in Play's order. With no offer
-     * named, [RevFox.purchase] applies the first.
+     * named, [RevFox.purchase] applies the first eligible offer Play currently
+     * lists for the base plan, which can differ from this list if it was
+     * fetched a while ago.
      */
     val offers: List<RevFoxOffer>,
     /** As [RevFoxProduct.packageId]; buying the plan reports this package. */

@@ -163,9 +163,6 @@ internal class RevFoxEngine(
 
         persist(transition)
         publish(customer)
-        // Carrying over moves purchases on the backend; the identity and the
-        // anonymous id it carries from must be on disk before that happens.
-        store.flush()
         return carryOverPurchases(transition.identity) ?: customer
     }
 
@@ -372,7 +369,7 @@ internal class RevFoxEngine(
         if (storePurchase.isPending) {
             throw RevFoxException(
                 RevFoxErrorCode.PURCHASE_PENDING,
-                "The purchase is awaiting payment. Submit it once its state is PURCHASED.",
+                "The purchase is awaiting payment. Call syncPurchase() again once its state is PURCHASED.",
                 orderId = storePurchase.orderId,
             )
         }
@@ -529,6 +526,9 @@ internal class RevFoxEngine(
         val previousId = store.read(StorageKeys.CARRY_OVER_FROM) ?: return null
         val context = currentContext().takeIf { it.customerId == identity.id } ?: return null
 
+        // Carrying over moves purchases on the backend; the identity and the
+        // anonymous id it carries from must be on disk before that happens.
+        store.flush()
         val result = try {
             restorer.carryOver(previousId, context)
         } catch (e: RevFoxException) {
@@ -634,7 +634,7 @@ private fun RevFoxProduct.inPackage(packageId: String): RevFoxProduct = when (th
 private fun RevFoxException.forProduct(productId: String) = RevFoxException(
     code = code,
     message = message.orEmpty(),
-    cause = this,
+    cause = cause,
     httpStatus = httpStatus,
     backendCode = backendCode,
     backendDetails = backendDetails,

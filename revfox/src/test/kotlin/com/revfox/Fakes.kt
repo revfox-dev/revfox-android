@@ -52,6 +52,8 @@ internal class FakeBackend : BackendClient {
     /** The package each purchase call reported, in order. */
     val purchasePackageIds = mutableListOf<String?>()
     val transferCalls = mutableListOf<Pair<String, String>>()
+    var diskSnapshot: () -> Map<String, String> = { emptyMap() }
+    val diskAtTransfer = mutableListOf<Map<String, String>>()
     val packagesCalls = mutableListOf<List<String>>()
 
     /** Virtual time each customer call takes, so concurrent calls can overlap. */
@@ -78,6 +80,7 @@ internal class FakeBackend : BackendClient {
 
     override suspend fun sendTransferEvent(customerId: String, purchaseToken: String, productId: String?): TransferResponse {
         transferCalls += customerId to purchaseToken
+        diskAtTransfer += diskSnapshot()
         transferProductIds += productId
         return transferHandler(customerId, purchaseToken)
     }
@@ -112,6 +115,8 @@ internal class FakeStoreClient : StoreClient {
     var ledgerSnapshot: () -> String? = { null }
     val ledgerAtComplete = mutableListOf<String?>()
     val launches = mutableListOf<Triple<String, String?, String?>>()
+    var diskSnapshot: () -> Map<String, String> = { emptyMap() }
+    val diskAtLaunch = mutableListOf<Map<String, String>>()
 
     override suspend fun uncompleted(): List<StorePurchase> = uncompleted
     override suspend fun ownedPurchases(): List<StorePurchase> = owned
@@ -131,6 +136,7 @@ internal class FakeStoreClient : StoreClient {
         obfuscatedAccountId: String?,
     ): StorePurchaseFlowResult {
         launches += Triple(product.productId, offerToken, obfuscatedAccountId)
+        diskAtLaunch += diskSnapshot()
         return launchResult
     }
 
@@ -167,6 +173,9 @@ internal class Harness(
 
     init {
         storeClient.ledgerSnapshot = { store.read(StorageKeys.TRANSACTION_LEDGER) }
+        val disk = { synchronized(store.values) { store.values.toMap() } }
+        storeClient.diskSnapshot = disk
+        backend.diskSnapshot = disk
     }
 
     /** Disk writes run on the test scheduler, so `runCurrent()` is what puts them on disk. */

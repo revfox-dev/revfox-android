@@ -6,7 +6,6 @@ import com.revfox.internal.billing.StoreClient
 import com.revfox.internal.billing.StorePurchase
 import com.revfox.internal.log
 import com.revfox.internal.networking.BackendClient
-import com.revfox.internal.networking.notInitialized
 import com.revfox.internal.networking.toPublic
 import com.revfox.internal.storage.PurchaseLedger
 
@@ -24,11 +23,11 @@ internal class PurchaseRestorer(
     private val linker: PurchaseLinker,
     private val backendClient: BackendClient,
     private val ledger: PurchaseLedger,
-    private val context: () -> PurchaseContext?,
+    private val context: () -> PurchaseContext,
 ) {
 
     suspend fun restore(): RevFoxCustomer {
-        val context = context() ?: throw notInitialized()
+        val context = context()
 
         val result = link(store.ownedPurchases(), context)
         val failure = result.lastFailure

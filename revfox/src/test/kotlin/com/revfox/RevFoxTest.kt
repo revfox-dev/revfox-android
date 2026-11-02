@@ -3,6 +3,7 @@ package com.revfox
 import android.app.Activity
 import com.revfox.internal.attributes.AttributeKey
 import com.revfox.internal.billing.StorePurchaseFlowResult
+import com.revfox.internal.sha256
 import com.revfox.internal.storage.StorageKeys
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -45,12 +46,30 @@ private suspend fun expectError(code: RevFoxErrorCode, httpStatus: Int? = null, 
 class LaunchTest {
     @After fun reset() = resetRevFox()
 
-    @Test fun cacheFromTheOldFormatIsIgnored() = runTest {
+    @Test fun cacheFromVersion010StillGrantsOffline() = runTest {
         val h = Harness()
-        h.store.write(StorageKeys.CACHED_CUSTOMER, """{"id":"a","isAnonymous":true,"benefits":[],"purchases":[{"ownership":"PURCHASED"}]}""")
+        h.store.write(StorageKeys.API_KEY_HASH, "test-key".sha256())
+        h.store.write(StorageKeys.CUSTOMER_ID, "a")
+        h.store.write(StorageKeys.IS_ANONYMOUS, "1")
+        h.store.write(
+            StorageKeys.CACHED_CUSTOMER,
+            """{"id":"a","isAnonymous":true,"benefits":["pro"],"purchases":[{"id":"GPA.1","productId":"pro:monthly",""" +
+                """"store":"PLAY_STORE","environment":"PRODUCTION","benefits":["pro"],"isActive":true,"willRenew":true,""" +
+                """"inGracePeriod":false,"ownership":"PURCHASED","purchasedAt":1000,"renewedAt":2000,"expiresAt":3000,""" +
+                """"unsubscribedAt":null,"billingIssueDetectedAt":null}]}""",
+        )
+        h.backend.customerHandler = { throw IOException() }
         launched(h)
-        assertEquals(1, h.backend.customerCalls.size)
-        assertTrue(RevFox.customer.filterNotNull().first().isAnonymous)
+
+        val customer = RevFox.customer.value!!
+        assertEquals(listOf("pro"), customer.benefits)
+        val purchase = customer.purchases.single()
+        assertEquals("pro:monthly", purchase.productId)
+        assertEquals(listOf("pro"), purchase.benefits)
+        assertEquals(1000L, purchase.purchasedAtMillis)
+        assertEquals(2000L, purchase.renewedAtMillis)
+        assertEquals(3000L, purchase.expiresAtMillis)
+        assertNull(purchase.unsubscribedAtMillis)
     }
 
     @Test fun launchSyncsAnAnonymousCustomer() = runTest {
@@ -153,6 +172,20 @@ class IdentityTest {
         assertEquals("alice", RevFox.customerId)
         runCurrent()
         assertNull(h.store.read(StorageKeys.CARRY_OVER_FROM))
+    }
+
+    @Test fun carryOverIsOnDiskBeforeTheTransfer() = runTest {
+        val h = Harness()
+        launched(h)
+        val anonymousId = RevFox.customerId!!
+        h.storeClient.owned = listOf(storePurchase(accountId = anonymousId))
+
+        RevFox.setCustomer("alice")
+
+        val disk = h.backend.diskAtTransfer.single()
+        assertEquals(anonymousId, disk[StorageKeys.CARRY_OVER_FROM])
+        assertEquals("alice", disk[StorageKeys.CUSTOMER_ID])
+        assertEquals("0", disk[StorageKeys.IS_ANONYMOUS])
     }
 
     @Test fun carryOverThatFailedIsRetriedOnTheNextSync() = runTest {
@@ -499,6 +532,20 @@ class PurchaseTest {
         assertTrue(h.storeClient.ledgerAtComplete.single()!!.contains("token-1"))
     }
 
+    @Test fun identityIsOnDiskBeforePlayHoldsThePurchase() = runTest {
+        val h = harness()
+        launched(h, configuration(customerId = "alice"))
+        RevFox.clearCustomer()
+        val anonymousId = RevFox.customerId!!
+
+        RevFox.purchase(activity, monthly())
+
+        assertEquals(anonymousId, h.storeClient.launches.single().third)
+        val disk = h.storeClient.diskAtLaunch.single()
+        assertEquals(anonymousId, disk[StorageKeys.CUSTOMER_ID])
+        assertEquals("1", disk[StorageKeys.IS_ANONYMOUS])
+    }
+
     @Test fun purchaseWithoutBackendStillSucceeds() = runTest {
         val h = harness()
         launched(h, configuration(customerId = "alice"))
@@ -522,6 +569,25 @@ class PurchaseTest {
         h.storeClient.launchResult = StorePurchaseFlowResult.Purchased(listOf(storePurchase()))
         val plan = monthly()
         expectError(RevFoxErrorCode.HTTP_ERROR, httpStatus = 422) { RevFox.purchase(activity, plan) }
+    }
+
+    @Test fun aStoreFailureKeepsItsOwnCause() = runTest {
+        val h = harness()
+        launched(h)
+        val playFailure = IllegalStateException("billing service disconnected")
+        h.storeClient.launchResult = StorePurchaseFlowResult.Failed(
+            RevFoxException(RevFoxErrorCode.PURCHASE_FAILED, "Play failed.", cause = playFailure, playResponseCode = 6),
+        )
+        val plan = monthly()
+        try {
+            RevFox.purchase(activity, plan)
+            fail("expected PURCHASE_FAILED")
+        } catch (e: RevFoxException) {
+            assertEquals(RevFoxErrorCode.PURCHASE_FAILED, e.code)
+            assertEquals(6, e.playResponseCode)
+            assertEquals("pro:monthly", e.productId)
+            assertTrue(e.cause === playFailure)
+        }
     }
 
     @Test fun pendingAndCancelledAreResults() = runTest {

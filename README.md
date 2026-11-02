@@ -102,6 +102,9 @@ RevFox.customer.filterNotNull().collect { customer ->
 }
 ```
 
+RevFox reads the customer again each time the app returns to the foreground, so renewals,
+expiries, refunds and purchases made on other devices show up without polling.
+
 ## Identity
 
 ```kotlin
@@ -189,8 +192,8 @@ acknowledges or consumes a purchase.
   purchases under. `fetchProducts(listOf("pro"))` returns every base plan of `pro`;
   `fetchProducts(listOf("pro:monthly"))` returns the subscription with only that base plan.
 - **Offers.** Play only lists the offers a customer is eligible for. With no offer passed,
-  `purchase` applies the first one in `RevFoxBasePlan.offers`, or the base plan alone when there
-  is none; tag an offer `revfox-ignore` in Play Console to keep it out of both. Passing an offer
+  `purchase` applies the first eligible offer Play currently lists for the base plan, or the base
+  plan alone when there is none; tag an offer `revfox-ignore` in Play Console to keep it out of both. Passing an offer
   the customer is not eligible for throws `RevFoxErrorCode.OFFER_NOT_FOUND`.
 - **Consumables.** Play does not say which one-time products can be bought again, so list them
   in `RevFoxConfiguration.consumableProductIds`. RevFox consumes those and acknowledges
@@ -251,12 +254,12 @@ try {
 | `NETWORK_FAILURE` | The backend could not be reached. |
 | `INVALID_RESPONSE` | The backend answered with something the SDK cannot read. |
 | `HTTP_ERROR` | The backend answered with an error and no recognisable body; see `httpStatus`. |
-| `RECEIPT_INVALID` | The backend rejected the purchase as invalid. |
-| `RECEIPT_MALFORMED` | The purchase data was malformed. |
-| `RECEIPT_EXPIRED` | The purchase has expired. |
-| `TRANSACTION_NOT_FOUND` | The store has no such transaction. |
-| `STORE_MISMATCH` | The purchase belongs to a different store than the app. |
-| `PRODUCT_NOT_CONFIGURED` | The product is not set up on the backend. |
+| `RECEIPT_INVALID` | Reserved backend code for a permanent purchase rejection; the backend does not send it yet. |
+| `RECEIPT_MALFORMED` | Reserved backend code for a permanent purchase rejection; the backend does not send it yet. |
+| `RECEIPT_EXPIRED` | Reserved backend code for a permanent purchase rejection; the backend does not send it yet. |
+| `TRANSACTION_NOT_FOUND` | Reserved backend code for a permanent purchase rejection; the backend does not send it yet. |
+| `STORE_MISMATCH` | Reserved backend code for a permanent purchase rejection; the backend does not send it yet. |
+| `PRODUCT_NOT_CONFIGURED` | Reserved backend code for a permanent purchase rejection; the backend does not send it yet. |
 | `BACKEND_ERROR` | The backend sent a code this SDK version does not know; see `backendCode`. |
 
 ## Logging

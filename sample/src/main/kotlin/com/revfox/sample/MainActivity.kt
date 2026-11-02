@@ -84,7 +84,7 @@ class MainActivity : ComponentActivity() {
         val launch = LaunchOptions(intent?.extras)
         launch["REVFOX_BASE_URL"]?.let { model.baseUrl = it }
         launch["REVFOX_API_KEY"]?.let { model.apiKey = it }
-        launch["REVFOX_CUSTOMER_ID"]?.let { model.customerId = it }
+        launch["REVFOX_CUSTOMER_ID"]?.let { model.configuredCustomerId = it }
         launch["REVFOX_PACKAGE_ID"]?.let { model.packageId = it }
         launch["REVFOX_LOG_LEVEL"]?.let { name ->
             RevFoxLogLevel.entries.firstOrNull { it.name.equals(name, ignoreCase = true) }
@@ -149,7 +149,7 @@ private fun LazyListScope.configuration(model: ExampleViewModel) = item {
         ) { model.environment = it }
         Field("Base URL", model.baseUrl, KeyboardType.Uri) { model.baseUrl = it }
         Field("API key", model.apiKey) { model.apiKey = it }
-        Field("Customer ID", model.customerId, placeholder = "anonymous") { model.customerId = it }
+        Field("Customer ID", model.configuredCustomerId, placeholder = "anonymous") { model.configuredCustomerId = it }
     }
 }
 
@@ -171,7 +171,7 @@ private fun LazyListScope.status(model: ExampleViewModel) = item {
     Section("Status") {
         Mono(model.status)
         Labeled("isInitialized", model.isInitialized.toString())
-        Labeled("currentCustomerId", model.currentCustomerId ?: "—")
+        Labeled("customerId", model.customerId ?: "—")
     }
 }
 
@@ -281,8 +281,6 @@ private fun LazyListScope.customer(model: ExampleViewModel) {
     }
 }
 
-// region Form pieces
-
 @Composable
 private fun Section(
     title: String? = null,
@@ -373,5 +371,3 @@ private fun <T> Picker(
         }
     }
 }
-
-// endregion

@@ -30,7 +30,7 @@ internal class Pipeline(consumables: Set<String> = emptySet()) {
     val benefitMap = BenefitMap(InMemoryStore())
     val submitter = PurchaseSubmitter(backend, ledger, benefitMap, store, consumables, awaitDiskWrites = {})
     val linker = PurchaseLinker(backend, submitter)
-    var context: PurchaseContext? = PurchaseContext("alice", false, RevFoxEnvironment.PRODUCTION, true)
+    var context = PurchaseContext("alice", false, RevFoxEnvironment.PRODUCTION, true)
     val restorer = PurchaseRestorer(store, linker, backend, ledger) { context }
 
     suspend fun submit(purchase: StorePurchaseAlias = storePurchase(), customerId: String = "alice", completes: Boolean = true) =
@@ -211,15 +211,7 @@ class PurchaseObserverTest {
 
     @Test fun replayIsSkippedWhenMyAppCompletes() = runTest {
         val p = Pipeline()
-        p.context = p.context!!.copy(completesPurchases = false)
-        p.store.uncompleted = listOf(storePurchase())
-        observer(p, mutableListOf()).replayUncompleted()
-        assertTrue(p.backend.purchaseCalls.isEmpty())
-    }
-
-    @Test fun replayDoesNothingWithoutContext() = runTest {
-        val p = Pipeline()
-        p.context = null
+        p.context = p.context.copy(completesPurchases = false)
         p.store.uncompleted = listOf(storePurchase())
         observer(p, mutableListOf()).replayUncompleted()
         assertTrue(p.backend.purchaseCalls.isEmpty())
@@ -293,17 +285,6 @@ class PurchaseRestorerTest {
         }
     }
 
-    @Test fun uninitializedThrows() = runTest {
-        val p = Pipeline()
-        p.context = null
-        try {
-            p.restorer.restore()
-            fail()
-        } catch (e: RevFoxException) {
-            assertEquals(RevFoxErrorCode.NOT_INITIALIZED, e.code)
-        }
-    }
-
     @Test fun carryOverMovesOnlyThePreviousSessionsPurchases() = runTest {
         val p = Pipeline()
         p.ledger.markPending("seen", "anon")
@@ -312,7 +293,7 @@ class PurchaseRestorerTest {
             storePurchase(token = "seen"),
             storePurchase(token = "someone-else", accountId = "bob"),
         )
-        val result = p.restorer.carryOver("anon", p.context!!)
+        val result = p.restorer.carryOver("anon", p.context)
         assertEquals(2, result.linked)
         assertTrue(result.isComplete)
         assertEquals(setOf("bought", "seen"), p.backend.transferCalls.map { it.second }.toSet())
@@ -322,7 +303,7 @@ class PurchaseRestorerTest {
         val p = Pipeline()
         p.store.owned = listOf(storePurchase(accountId = "anon"))
         p.backend.transferHandler = { _, _ -> throw IOException() }
-        assertFalse(p.restorer.carryOver("anon", p.context!!).isComplete)
+        assertFalse(p.restorer.carryOver("anon", p.context).isComplete)
     }
 }
 
