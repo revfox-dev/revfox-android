@@ -10,6 +10,7 @@ import com.revfox.internal.attributes.AttributeKey
 import com.revfox.internal.attributes.readGoogleAdvertisingId
 import com.revfox.internal.log
 import com.revfox.internal.networking.notInitialized
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -45,8 +46,16 @@ public object RevFox {
     @Volatile
     internal var engine: RevFoxEngine? = null
 
+    @Volatile
     private var dependencyFactory: DependencyFactory = androidDependencies
+
+    @Volatile
     private var scope: CoroutineScope = defaultScope()
+
+    /** One thread, so disk writes land in the order they were made. */
+    @Volatile
+    private var ioDispatcher: CoroutineDispatcher = Dispatchers.IO.limitedParallelism(1)
+
     private val earlyAttributes = linkedMapOf<String, String>()
     private var collectIdentifiersOnInitialize = false
     private val customerState = MutableStateFlow<RevFoxCustomer?>(null)
@@ -102,6 +111,7 @@ public object RevFox {
         configuration.validate()
 
         val appContext = context.applicationContext
+        val scope = scope
         val dependencies = dependencyFactory.create(appContext, configuration, scope)
 
         val engine = synchronized(lock) {
@@ -110,6 +120,7 @@ public object RevFox {
                 dependencies = dependencies,
                 configuration = configuration,
                 scope = scope,
+                ioDispatcher = ioDispatcher,
                 earlyAttributes = earlyAttributes.toMap(),
                 collectDeviceIdentifiers = collectIdentifiersOnInitialize,
                 customerState = customerState,
@@ -447,11 +458,13 @@ public object RevFox {
      */
     public suspend fun restorePurchases(): RevFoxCustomer = requireEngine().restorePurchases()
 
-    internal fun resetForTesting(factory: DependencyFactory, scope: CoroutineScope) {
+    internal fun resetForTesting(factory: DependencyFactory, scope: CoroutineScope, ioDispatcher: CoroutineDispatcher) {
         synchronized(lock) {
+            engine?.close()
             engine = null
             dependencyFactory = factory
             this.scope = scope
+            this.ioDispatcher = ioDispatcher
             earlyAttributes.clear()
             collectIdentifiersOnInitialize = false
             customerState.value = null

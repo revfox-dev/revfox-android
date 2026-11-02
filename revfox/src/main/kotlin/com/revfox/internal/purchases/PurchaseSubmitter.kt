@@ -34,6 +34,8 @@ internal class PurchaseSubmitter(
     private val benefitMap: BenefitMap,
     private val store: StoreClient,
     private val consumableProductIds: Set<String>,
+    /** Returns once every ledger write made so far is on disk. */
+    private val awaitDiskWrites: suspend () -> Unit,
 ) {
 
     sealed interface Outcome {
@@ -172,6 +174,10 @@ internal class PurchaseSubmitter(
         // Observer mode: the host app owns completing. Completing here could cut
         // short a grant their own server has not delivered yet.
         if (!completesPurchases) return
+        // After this Play stops redelivering the purchase, and the ledger entry
+        // is what still says whose it is. It must not be lost to a process
+        // that dies before its write reaches disk.
+        awaitDiskWrites()
         store.complete(purchase, consume = purchase.playProductId in consumableProductIds)
     }
 

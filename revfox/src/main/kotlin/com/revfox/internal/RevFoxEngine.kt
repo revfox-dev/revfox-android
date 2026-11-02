@@ -19,7 +19,6 @@ import com.revfox.internal.billing.StorePurchaseFlowResult
 import com.revfox.internal.billing.offersFor
 import com.revfox.internal.billing.toPublic
 import com.revfox.internal.networking.networkFailure
-import com.revfox.internal.networking.notInitialized
 import com.revfox.internal.networking.toPublic
 import com.revfox.internal.purchases.OfflineCustomerBuilder
 import com.revfox.internal.purchases.PurchaseContext
@@ -35,18 +34,26 @@ import com.revfox.internal.storage.CustomerIdentityStore.Identity
 import com.revfox.internal.storage.CustomerIdentityStore.Transition
 import com.revfox.internal.storage.PurchaseLedger
 import com.revfox.internal.storage.StorageKeys
+import com.revfox.internal.storage.WriteBehindStore
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.plus
 
 /** Everything `RevFox` does once `initialize` has run. */
 internal class RevFoxEngine(
     private val dependencies: Dependencies,
     private val configuration: RevFoxConfiguration,
-    private val scope: CoroutineScope,
+    scope: CoroutineScope,
+    ioDispatcher: CoroutineDispatcher,
     earlyAttributes: Map<String, String>,
     collectDeviceIdentifiers: Boolean,
     private val customerState: MutableStateFlow<RevFoxCustomer?> = MutableStateFlow(null),
@@ -54,16 +61,15 @@ internal class RevFoxEngine(
 ) {
     private val collectsIdentifiersOnStart = collectDeviceIdentifiers
 
-    private val lock = Any()
-    private var identity: Identity? = null
-    private var isSyncingAttributes = false
-    private var attributeSyncQueued = false
+    private val job = SupervisorJob(scope.coroutineContext[Job])
+    private val scope = scope + job
 
-    private val identityStore = CustomerIdentityStore(dependencies.store)
-    private val attributeStore = AttributeStore(dependencies.store)
-    private val customerCache = CustomerCache(dependencies.store)
-    private val purchaseLedger = PurchaseLedger(dependencies.store)
-    private val benefitMap = BenefitMap(dependencies.store)
+    private val store = WriteBehindStore(dependencies.store, this.scope, ioDispatcher)
+    private val identityStore = CustomerIdentityStore(store)
+    private val attributeStore = AttributeStore(store)
+    private val customerCache = CustomerCache(store)
+    private val purchaseLedger = PurchaseLedger(store)
+    private val benefitMap = BenefitMap(store)
     private val offlineCustomerBuilder = OfflineCustomerBuilder(benefitMap)
     private val submitter = PurchaseSubmitter(
         backendClient = dependencies.backendClient,
@@ -71,6 +77,7 @@ internal class RevFoxEngine(
         benefitMap = benefitMap,
         store = dependencies.storeClient,
         consumableProductIds = configuration.consumableProductIds,
+        awaitDiskWrites = store::flush,
     )
     private val observer = PurchaseObserver(
         store = dependencies.storeClient,
@@ -86,32 +93,39 @@ internal class RevFoxEngine(
         context = ::currentContext,
     )
 
+    private val attributeChanges = Channel<Unit>(Channel.CONFLATED)
+
+    private val identity: MutableStateFlow<Identity>
+    private val launchTransition: Transition
+
     val customer: StateFlow<RevFoxCustomer?> = customerState.asStateFlow()
 
-    val customerId: String?
-        get() = synchronized(lock) { identity?.id }
+    val customerId: String
+        get() = identity.value.id
 
     init {
         // Values the app set before `initialize`, as an earlier launch's would
         // have been: owned by whoever the install turns out to be.
         for ((key, value) in earlyAttributes) attributeStore.set(value, key, customerId = null)
-    }
 
-    fun start() {
         // An API key identifies an app, not a rotatable secret. A different key
         // means a different app, so nothing cached for the previous one applies.
         val hash = configuration.apiKey.sha256()
-        if (dependencies.store.read(StorageKeys.API_KEY_HASH) != hash) {
+        if (store.read(StorageKeys.API_KEY_HASH) != hash) {
             wipeCache()
-            dependencies.store.write(StorageKeys.API_KEY_HASH, hash)
+            store.write(StorageKeys.API_KEY_HASH, hash)
         }
 
-        val transition = identityStore.resolve(configuration.customerId)
-        persist(transition)
+        launchTransition = identityStore.resolve(configuration.customerId)
+        identity = MutableStateFlow(launchTransition.identity)
+        persist(launchTransition)
 
         customerCache.read()?.let { customerState.value = it }
+    }
 
-        syncCustomer(transition)
+    fun start() {
+        syncCustomer(launchTransition)
+        scope.launch { attributeChanges.receiveAsFlow().collect { syncAttributes() } }
         observer.start(scope)
         scope.launch { observer.replayUncompleted() }
         dependencies.foreground.observe(::refreshCustomer)
@@ -124,8 +138,7 @@ internal class RevFoxEngine(
             throw RevFoxException(RevFoxErrorCode.INVALID_CUSTOMER_ID, "A customer id cannot be empty.")
         }
 
-        val current = currentIdentity() ?: throw notInitialized()
-        val transition = identityStore.identified(trimmed, from = current)
+        val transition = identityStore.identified(trimmed, from = identity.value)
 
         if (transition is Transition.Unchanged) {
             customerState.value?.let { return it }
@@ -141,13 +154,14 @@ internal class RevFoxEngine(
 
         persist(transition)
         publish(customer)
+        // Carrying over moves purchases on the backend; the identity and the
+        // anonymous id it carries from must be on disk before that happens.
+        store.flush()
         return carryOverPurchases(transition.identity) ?: customer
     }
 
     fun clearCustomer() {
-        val current = currentIdentity() ?: throw notInitialized()
-
-        if (current.isAnonymous) {
+        if (identity.value.isAnonymous) {
             // Minting a second anonymous identity would orphan whatever the
             // first one bought, with nothing left pointing at it.
             throw RevFoxException(RevFoxErrorCode.ALREADY_ANONYMOUS, "There is no signed-in customer to clear.")
@@ -172,11 +186,11 @@ internal class RevFoxEngine(
         if (values.isEmpty()) return
         val customerId = customerId
         values.forEach { (key, value) -> attributeStore.set(value.orEmpty(), key, customerId) }
-        syncAttributes()
+        attributeChanges.trySend(Unit)
     }
 
     fun collectDeviceIdentifiers() {
-        dependencies.store.write(StorageKeys.DEVICE_IDENTIFIERS_COLLECTED, "true")
+        store.write(StorageKeys.DEVICE_IDENTIFIERS_COLLECTED, "true")
         scope.launch {
             // The backend fills in the address the request comes from.
             val values = mutableMapOf<String, String?>(AttributeKey.IP to "true")
@@ -222,7 +236,7 @@ internal class RevFoxEngine(
         offer: RevFoxOffer?,
         obfuscatedAccountId: String?,
     ): RevFoxPurchaseResult {
-        val context = currentContext() ?: throw notInitialized()
+        val context = currentContext()
 
         if (!context.completesPurchases) {
             throw RevFoxException(
@@ -233,9 +247,9 @@ internal class RevFoxEngine(
             )
         }
 
-        val store = dependencies.storeClient
+        val storeClient = dependencies.storeClient
         val playId = product.id.substringBefore(':')
-        val details = store.productDetails(listOf(playId)).firstOrNull { it.productId == playId }
+        val details = storeClient.productDetails(listOf(playId)).firstOrNull { it.productId == playId }
             ?: throw RevFoxException(
                 RevFoxErrorCode.PRODUCT_NOT_FOUND,
                 "Google Play does not know a product \"${product.id}\".",
@@ -272,7 +286,12 @@ internal class RevFoxEngine(
         // here, which is what lets a purchase be matched back to this install.
         val accountId = obfuscatedAccountId ?: context.customerId.takeIf { context.isAnonymous }
 
-        return when (val result = store.launchPurchase(activity, details, offerToken, accountId)) {
+        // Once Play holds the purchase, the identity it was made under has to
+        // survive the process, or a relaunch mints another anonymous id and
+        // the purchase is matched to nobody.
+        store.flush()
+
+        return when (val result = storeClient.launchPurchase(activity, details, offerToken, accountId)) {
             StorePurchaseFlowResult.Cancelled -> RevFoxPurchaseResult.UserCancelled
 
             is StorePurchaseFlowResult.Failed -> throw result.error.forProduct(product.id)
@@ -297,7 +316,7 @@ internal class RevFoxEngine(
     }
 
     suspend fun submitTransaction(purchase: Purchase): RevFoxCustomer {
-        val context = currentContext() ?: throw notInitialized()
+        val context = currentContext()
 
         val storePurchase = StorePurchase.from(purchase)
         if (storePurchase.isPending) {
@@ -389,12 +408,13 @@ internal class RevFoxEngine(
             including = including,
         )
 
-    private fun currentIdentity(): Identity? = synchronized(lock) { identity }
+    fun close() {
+        job.cancel()
+    }
 
-    /** `null` until [start] resolves an identity. */
-    private fun currentContext(): PurchaseContext? = synchronized(lock) {
-        val identity = identity ?: return null
-        PurchaseContext(
+    private fun currentContext(): PurchaseContext {
+        val identity = identity.value
+        return PurchaseContext(
             customerId = identity.id,
             isAnonymous = identity.isAnonymous,
             environment = dependencies.environment,
@@ -404,7 +424,6 @@ internal class RevFoxEngine(
 
     private fun persist(transition: Transition) {
         val identity = transition.identity
-        val store = dependencies.store
 
         if (transition.discardsCachedCustomer) customerCache.clear()
 
@@ -419,9 +438,7 @@ internal class RevFoxEngine(
             is Transition.Unchanged -> Unit
         }
 
-        synchronized(lock) {
-            this.identity = identity
-        }
+        this.identity.value = identity
         if (transition.discardsCachedCustomer) customerState.value = null
     }
 
@@ -447,7 +464,7 @@ internal class RevFoxEngine(
 
     private suspend fun pendingAttributes(transition: Transition): Map<String, String> {
         val identity = transition.identity
-        val optedIn = dependencies.store.read(StorageKeys.DEVICE_IDENTIFIERS_COLLECTED) != null
+        val optedIn = store.read(StorageKeys.DEVICE_IDENTIFIERS_COLLECTED) != null
         val collected = dependencies.deviceAttributes.collect()
             .filterKeys { optedIn || it !in AttributeKey.DEVICE_DETAILS } +
             (AttributeKey.ANONYMOUS to identity.isAnonymous.toString())
@@ -459,9 +476,8 @@ internal class RevFoxEngine(
      * returns the customer read back afterwards — or `null` when nothing moved.
      */
     private suspend fun carryOverPurchases(identity: Identity): RevFoxCustomer? {
-        val store = dependencies.store
         val previousId = store.read(StorageKeys.CARRY_OVER_FROM) ?: return null
-        val context = currentContext()?.takeIf { it.customerId == identity.id } ?: return null
+        val context = currentContext().takeIf { it.customerId == identity.id } ?: return null
 
         val result = try {
             restorer.carryOver(previousId, context)
@@ -481,43 +497,22 @@ internal class RevFoxEngine(
     }
 
     /**
-     * Calls that arrive while a send is in flight are folded into one more
-     * send once it lands, so a burst of setters costs at most two requests.
+     * The only consumer of [attributeChanges]. Changes that arrive while a send
+     * is in flight are conflated into one more send once it lands, so a burst
+     * of setters costs at most two requests.
      */
-    private fun syncAttributes() {
-        val starts = synchronized(lock) {
-            if (isSyncingAttributes) {
-                attributeSyncQueued = true
-                false
-            } else {
-                isSyncingAttributes = true
-                true
-            }
-        }
-        if (!starts) return
-
-        scope.launch {
-            do {
-                val identity = currentIdentity() ?: continue
-                val transition = Transition.Unchanged(identity)
-                if (pendingAttributes(transition).isEmpty()) continue
-                try {
-                    publishIfCurrent(requestCustomer(transition), identity)
-                } catch (e: RevFoxException) {
-                    // Still pending; the next launch or foreground sends it.
-                    log.warn { "attribute sync failed: ${e.code} ${e.message}" }
-                }
-            } while (
-                synchronized(lock) {
-                    if (attributeSyncQueued) {
-                        attributeSyncQueued = false
-                        true
-                    } else {
-                        isSyncingAttributes = false
-                        false
-                    }
-                }
-            )
+    private suspend fun syncAttributes() {
+        val identity = identity.value
+        val transition = Transition.Unchanged(identity)
+        try {
+            if (pendingAttributes(transition).isEmpty()) return
+            publishIfCurrent(requestCustomer(transition), identity)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // Still pending; the next launch or foreground sends it. Not
+            // rethrown, since that would end the loop for good.
+            log.warn { "attribute sync failed: $e" }
         }
     }
 
@@ -541,8 +536,7 @@ internal class RevFoxEngine(
      * cached at launch is the only thing a paywall ever sees.
      */
     private fun refreshCustomer() {
-        val identity = currentIdentity() ?: return
-        syncCustomer(Transition.Unchanged(identity))
+        syncCustomer(Transition.Unchanged(identity.value))
     }
 
     private fun publish(customer: RevFoxCustomer) {
@@ -556,9 +550,9 @@ internal class RevFoxEngine(
      * customer's entitlements back.
      */
     private fun publishIfCurrent(customer: RevFoxCustomer, identity: Identity) {
-        val currentId = currentIdentity()?.id
+        val currentId = this.identity.value.id
         if (currentId != identity.id) {
-            log.info { "discarding a customer for ${identity.id}; the current customer is now ${currentId ?: "none"}" }
+            log.info { "discarding a customer for ${identity.id}; the current customer is now $currentId" }
             return
         }
         publish(customer)
@@ -568,14 +562,13 @@ internal class RevFoxEngine(
         customerCache.clear()
         purchaseLedger.clear()
         benefitMap.clear()
-        dependencies.store.delete(StorageKeys.API_KEY_HASH)
-        dependencies.store.delete(StorageKeys.CARRY_OVER_FROM)
+        store.delete(StorageKeys.API_KEY_HASH)
+        store.delete(StorageKeys.CARRY_OVER_FROM)
         identityStore.clear()
         // Only what was sent. Values the app set — possibly before
         // `initialize`, on a first launch — still apply.
         attributeStore.resetSync()
 
-        synchronized(lock) { identity = null }
         customerState.value = null
     }
 }

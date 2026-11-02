@@ -2,6 +2,11 @@ package com.revfox
 
 import com.revfox.internal.storage.BenefitMap
 import com.revfox.internal.storage.PurchaseLedger
+import com.revfox.internal.storage.WriteBehindStore
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -86,5 +91,31 @@ class BenefitMapTest {
         map.merge(mapOf("pro:monthly" to listOf("pro"), "other:yearly" to listOf("other")))
         assertEquals(listOf("pro"), map.benefits("pro"))
         assertEquals(emptyList<String>(), map.benefits("pro:yearly"))
+    }
+}
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class WriteBehindStoreTest {
+
+    @Test fun readsSeeWritesBeforeDiskDoes() = runTest {
+        val disk = InMemoryStore().apply { write("k", "old") }
+        val store = WriteBehindStore(disk, backgroundScope, StandardTestDispatcher(testScheduler))
+        store.write("k", "new")
+        store.delete("gone")
+        assertEquals("new", store.read("k"))
+        assertEquals("old", disk.read("k"))
+        runCurrent()
+        assertEquals("new", disk.read("k"))
+    }
+
+    @Test fun flushWaitsForEveryEarlierWriteInOrder() = runTest {
+        val disk = InMemoryStore()
+        val store = WriteBehindStore(disk, backgroundScope, StandardTestDispatcher(testScheduler))
+        store.write("k", "1")
+        store.write("k", "2")
+        store.delete("k")
+        store.write("k", "3")
+        store.flush()
+        assertEquals("3", disk.read("k"))
     }
 }

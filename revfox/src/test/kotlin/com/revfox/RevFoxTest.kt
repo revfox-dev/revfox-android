@@ -3,6 +3,7 @@ package com.revfox
 import android.app.Activity
 import com.revfox.internal.billing.StorePurchaseFlowResult
 import com.revfox.internal.storage.StorageKeys
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.filterNotNull
@@ -54,8 +55,8 @@ class LaunchTest {
     }
 
     @Test fun collectorAttachedBeforeInitializeSeesTheCustomer() = runTest {
-        RevFox.resetForTesting(Harness().factory, backgroundScope)
-        val seen = async { RevFox.customer.filterNotNull().first() }
+        Harness().reset(backgroundScope)
+        val seen = async(start = CoroutineStart.UNDISPATCHED) { RevFox.customer.filterNotNull().first() }
         RevFox.initialize(testContext, configuration())
         runCurrent()
         assertTrue(seen.await().isAnonymous)
@@ -67,7 +68,7 @@ class LaunchTest {
     }
 
     @Test fun invalidConfigurationThrows() = runTest {
-        RevFox.resetForTesting(Harness().factory, backgroundScope)
+        Harness().reset(backgroundScope)
         expectError(RevFoxErrorCode.INSECURE_URL) {
             RevFox.initialize(testContext, configuration().copy(baseUrl = "http://localhost"))
         }
@@ -75,7 +76,7 @@ class LaunchTest {
     }
 
     @Test fun callsBeforeInitializeThrow() = runTest {
-        RevFox.resetForTesting(Harness().factory, backgroundScope)
+        Harness().reset(backgroundScope)
         expectError(RevFoxErrorCode.NOT_INITIALIZED) { RevFox.fetchProducts(listOf("pro")) }
         expectError(RevFoxErrorCode.NOT_INITIALIZED) { RevFox.setCustomer("alice") }
     }
@@ -141,6 +142,7 @@ class IdentityTest {
         assertEquals(listOf("alice" to "token-1"), h.backend.transferCalls)
         assertEquals(listOf("pro"), customer.benefits)
         assertEquals("alice", RevFox.customerId)
+        runCurrent()
         assertNull(h.store.read(StorageKeys.CARRY_OVER_FROM))
     }
 
@@ -207,7 +209,7 @@ class IdentityTest {
     @Test fun lateLaunchSyncDoesNotOverwriteANewerCustomer() = runTest {
         val h = Harness()
         h.backend.customerHandler = { customerResponse(it.customerId, benefits = listOf(it.customerId)) }
-        RevFox.resetForTesting(h.factory, backgroundScope)
+        h.reset(backgroundScope)
         RevFox.initialize(testContext, configuration())
         // The launch sync has not run yet.
         RevFox.setCustomer("alice")
@@ -230,7 +232,7 @@ class AttributesTest {
 
     @Test fun valuesSetBeforeInitializeAreSent() = runTest {
         val h = Harness()
-        RevFox.resetForTesting(h.factory, backgroundScope)
+        h.reset(backgroundScope)
         RevFox.setEmail("ada@example.com")
         RevFox.initialize(testContext, configuration())
         runCurrent()
@@ -279,6 +281,26 @@ class AttributesTest {
         val sent = h.backend.customerCalls.last().attributes!!
         assertEquals("fcm-token", sent["\$push_token"])
         assertFalse("\$email" in sent)
+    }
+
+    @Test fun settersDoNotWriteOnTheCallersThread() = runTest {
+        val h = Harness()
+        h.launch(backgroundScope, configuration())
+        val writesBefore = h.store.writeCount
+        RevFox.setEmail("a@b.c")
+        assertEquals(writesBefore, h.store.writeCount)
+        runCurrent()
+        assertTrue(h.store.writeCount > writesBefore)
+    }
+
+    @Test fun burstOfSettersCostsAtMostTwoRequests() = runTest {
+        val h = Harness()
+        h.launch(backgroundScope, configuration())
+        val before = h.backend.customerCalls.size
+        repeat(20) { RevFox.setEmail("u$it@x.y") }
+        runCurrent()
+        assertTrue(h.backend.customerCalls.size - before <= 2)
+        assertEquals("u19@x.y", h.backend.customerCalls.last().attributes!!["\$email"])
     }
 
     @Test fun signInKeepsAnonymousValues() = runTest {
@@ -334,6 +356,15 @@ class PurchaseTest {
         assertTrue(result is RevFoxPurchaseResult.Success)
         assertEquals(Triple("pro", "token-monthly-trial", RevFox.customerId), h.storeClient.launches.single())
         assertEquals(listOf("token-1" to false), h.storeClient.completed)
+    }
+
+    @Test fun ledgerIsWrittenBeforeCompleting() = runTest {
+        val h = harness()
+        launched(h)
+        h.storeClient.launchResult = StorePurchaseFlowResult.Purchased(listOf(storePurchase()))
+        val product = RevFox.fetchProducts(listOf("pro:monthly")).single()
+        RevFox.purchase(activity, product)
+        assertTrue(h.storeClient.ledgerAtComplete.single()!!.contains("token-1"))
     }
 
     @Test fun purchaseWithoutBackendStillSucceeds() = runTest {
@@ -433,7 +464,7 @@ class DeviceIdentifiersTest {
 
     @Test fun collectingBeforeInitializeWaitsForIt() = runTest {
         val h = Harness()
-        RevFox.resetForTesting(h.factory, backgroundScope)
+        h.reset(backgroundScope)
         RevFox.advertisingIdReader = { "gaid-2" }
         RevFox.collectDeviceIdentifiers()
         RevFox.initialize(testContext, configuration())
@@ -484,7 +515,7 @@ class DeviceDetailsOptInTest {
     @Test fun deviceDetailsAndIpAreOnlySentAfterOptingIn() = runTest {
         val h = Harness()
         h.deviceAttributes = mapOf("\$platform" to "android", "\$device_model" to "Pixel 9", "\$os_version" to "14 (API 34)")
-        RevFox.resetForTesting(h.factory, backgroundScope)
+        h.reset(backgroundScope)
         RevFox.initialize(testContext, configuration())
         runCurrent()
         val launch = h.backend.customerCalls.first().attributes!!

@@ -26,7 +26,7 @@ internal class Pipeline(consumables: Set<String> = emptySet()) {
     val store = FakeStoreClient()
     val ledger = PurchaseLedger(InMemoryStore())
     val benefitMap = BenefitMap(InMemoryStore())
-    val submitter = PurchaseSubmitter(backend, ledger, benefitMap, store, consumables)
+    val submitter = PurchaseSubmitter(backend, ledger, benefitMap, store, consumables, awaitDiskWrites = {})
     val linker = PurchaseLinker(backend, submitter)
     var context: PurchaseContext? = PurchaseContext("alice", false, RevFoxEnvironment.PRODUCTION, true)
     val restorer = PurchaseRestorer(store, linker, backend, ledger) { context }

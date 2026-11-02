@@ -16,15 +16,26 @@ import com.revfox.internal.networking.PurchaseStatusResponse
 import com.revfox.internal.networking.TransactionResponse
 import com.revfox.internal.networking.TransferResponse
 import com.revfox.internal.storage.KeyValueStore
+import com.revfox.internal.storage.StorageKeys
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestCoroutineScheduler
 
 internal class InMemoryStore : KeyValueStore {
     val values = mutableMapOf<String, String>()
+    var writeCount: Int = 0
     override fun read(key: String): String? = synchronized(values) { values[key] }
-    override fun write(key: String, value: String) = synchronized(values) { values[key] = value }
-    override fun delete(key: String) = synchronized(values) { values.remove(key); Unit }
+    override fun write(key: String, value: String) = synchronized(values) {
+        writeCount++
+        values[key] = value
+    }
+    override fun delete(key: String) = synchronized(values) {
+        writeCount++
+        values.remove(key)
+        Unit
+    }
 }
 
 internal class FakeBackend : BackendClient {
@@ -94,12 +105,15 @@ internal class FakeStoreClient : StoreClient {
     var launchResult: StorePurchaseFlowResult = StorePurchaseFlowResult.Cancelled
 
     val completed = mutableListOf<Pair<String, Boolean>>()
+    var ledgerSnapshot: () -> String? = { null }
+    val ledgerAtComplete = mutableListOf<String?>()
     val launches = mutableListOf<Triple<String, String?, String?>>()
 
     override suspend fun uncompleted(): List<StorePurchase> = uncompleted
     override suspend fun ownedPurchases(): List<StorePurchase> = owned
 
     override suspend fun complete(purchase: StorePurchase, consume: Boolean) {
+        ledgerAtComplete += ledgerSnapshot()
         completed += purchase.purchaseToken to consume
     }
 
@@ -147,14 +161,22 @@ internal class Harness(
         )
     }
 
+    init {
+        storeClient.ledgerSnapshot = { store.read(StorageKeys.TRANSACTION_LEDGER) }
+    }
+
+    /** Disk writes run on the test scheduler, so `runCurrent()` is what puts them on disk. */
+    fun reset(scope: CoroutineScope) =
+        RevFox.resetForTesting(factory, scope, StandardTestDispatcher(scope.coroutineContext[TestCoroutineScheduler]))
+
     fun launch(scope: CoroutineScope, configuration: RevFoxConfiguration): RevFox {
-        RevFox.resetForTesting(factory, scope)
+        reset(scope)
         RevFox.initialize(testContext, configuration)
         return RevFox
     }
 }
 
-internal fun resetRevFox() = RevFox.resetForTesting(Harness().factory, CoroutineScope(Job()))
+internal fun resetRevFox() = RevFox.resetForTesting(Harness().factory, CoroutineScope(Job()), StandardTestDispatcher())
 
 internal fun configuration(
     customerId: String? = null,

@@ -29,6 +29,7 @@ internal class AttributeStore(private val store: KeyValueStore) {
     )
 
     private val lock = Any()
+    private var state: State = load()
 
     /** Records a value the app set. Takes effect on the next customer sync. */
     fun set(value: String, key: String, customerId: String?) = update { state ->
@@ -52,12 +53,12 @@ internal class AttributeStore(private val store: KeyValueStore) {
         customerId: String,
         previousId: String?,
     ): Map<String, String> {
-        val state = synchronized(lock) { read() }
-        var desired = collected + state.device
-        if (owns(state, customerId, previousId)) {
-            desired = desired + state.customer
+        val current = synchronized(lock) { state }
+        var desired = collected + current.device
+        if (owns(current, customerId, previousId)) {
+            desired = desired + current.customer
         }
-        val synced = if (state.syncedCustomerId == customerId) state.synced else emptyMap()
+        val synced = if (current.syncedCustomerId == customerId) current.synced else emptyMap()
         return desired.filter { (key, value) -> synced[key] != value }
     }
 
@@ -88,15 +89,12 @@ internal class AttributeStore(private val store: KeyValueStore) {
     }
 
     private fun update(change: (State) -> State) = synchronized(lock) {
-        write(change(read()))
+        state = change(state)
+        store.write(StorageKeys.ATTRIBUTES, storageJson.encodeToString(State.serializer(), state))
     }
 
-    private fun read(): State {
+    private fun load(): State {
         val json = store.read(StorageKeys.ATTRIBUTES) ?: return State()
         return runCatching { storageJson.decodeFromString(State.serializer(), json) }.getOrDefault(State())
-    }
-
-    private fun write(state: State) {
-        store.write(StorageKeys.ATTRIBUTES, storageJson.encodeToString(State.serializer(), state))
     }
 }
