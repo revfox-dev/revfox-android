@@ -47,6 +47,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.plus
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 /** Everything `RevFox` does once `initialize` has run. */
 internal class RevFoxEngine(
@@ -95,6 +97,9 @@ internal class RevFoxEngine(
 
     private val attributeChanges = Channel<Unit>(Channel.CONFLATED)
 
+    /** Held across the backend call, so two sign-ins cannot both start from the same identity. */
+    private val identityChange = Mutex()
+
     private val identity: MutableStateFlow<Identity>
     private val launchTransition: Transition
 
@@ -137,8 +142,11 @@ internal class RevFoxEngine(
         if (trimmed.isEmpty()) {
             throw RevFoxException(RevFoxErrorCode.INVALID_CUSTOMER_ID, "A customer id cannot be empty.")
         }
+        return identityChange.withLock { identify(trimmed) }
+    }
 
-        val transition = identityStore.identified(trimmed, from = identity.value)
+    private suspend fun identify(id: String): RevFoxCustomer {
+        val transition = identityStore.identified(id, from = identity.value)
 
         if (transition is Transition.Unchanged) {
             customerState.value?.let { return it }

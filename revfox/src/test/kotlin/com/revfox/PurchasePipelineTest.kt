@@ -10,6 +10,8 @@ import com.revfox.internal.purchases.PurchaseSubmitter.Outcome
 import com.revfox.internal.purchases.shortHash
 import com.revfox.internal.storage.BenefitMap
 import com.revfox.internal.storage.PurchaseLedger
+import com.revfox.internal.storage.WriteBehindStore
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -45,6 +47,18 @@ class PurchaseSubmitterTest {
         assertTrue(outcome is Outcome.Recorded)
         assertEquals(listOf("token-1" to false), p.store.completed)
         assertTrue(p.ledger.entry("token-1")!!.isSynced)
+    }
+
+    @Test fun observerModeLedgerIsOnDiskWhenSubmitReturns() = runTest {
+        val disk = InMemoryStore()
+        val store = WriteBehindStore(disk, backgroundScope, StandardTestDispatcher(testScheduler))
+        val backend = FakeBackend().apply { purchaseHandler = { _, _ -> throw IOException() } }
+        val submitter = PurchaseSubmitter(backend, PurchaseLedger(store), BenefitMap(store), FakeStoreClient(), emptySet(), store::flush)
+
+        val outcome = submitter.submit(storePurchase(), "alice", isAnonymous = false, completesPurchases = false, presentedPackageId = "default")
+
+        assertTrue(outcome is Outcome.Deferred)
+        assertEquals("default", PurchaseLedger(disk).entry("token-1")!!.packageId)
     }
 
     @Test fun renewalOrderIdConfirmsByItsChain() = runTest {

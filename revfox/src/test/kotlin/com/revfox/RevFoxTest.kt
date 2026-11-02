@@ -176,6 +176,26 @@ class IdentityTest {
         assertEquals(1, h.backend.customerCalls.size)
     }
 
+    @Test fun concurrentSignInsRunOneAfterTheOther() = runTest {
+        val h = Harness()
+        h.backend.customerHandler = { customerResponse(it.customerId, benefits = listOf(it.customerId)) }
+        launched(h)
+        val anonymousId = RevFox.customerId!!
+        h.storeClient.owned = listOf(storePurchase(accountId = anonymousId))
+        h.backend.customerDelayMs = 100
+
+        val alice = async { RevFox.setCustomer("alice") }
+        val bob = async { RevFox.setCustomer("bob") }
+        alice.await()
+        bob.await()
+
+        assertEquals("bob", RevFox.customerId)
+        assertEquals(listOf("bob"), RevFox.customer.value!!.benefits)
+        // Bob signed in over Alice, not over the anonymous session, so its
+        // purchases went to Alice alone.
+        assertEquals(listOf("alice"), h.backend.transferCalls.map { it.first })
+    }
+
     @Test fun failureLeavesIdentityUnchanged() = runTest {
         val h = Harness()
         launched(h)

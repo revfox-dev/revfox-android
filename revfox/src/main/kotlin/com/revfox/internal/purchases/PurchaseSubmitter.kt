@@ -81,12 +81,27 @@ internal class PurchaseSubmitter(
         ignoringLedger: Boolean = false,
         presentedPackageId: String? = null,
     ): Outcome = mutex.withLock {
+        val outcome = record(purchase, customerId, isAnonymous, completesPurchases, ignoringLedger, presentedPackageId)
+        // In observer mode the host completes the purchase as soon as this
+        // returns, so the ledger entry has to be on disk by then too.
+        awaitDiskWrites()
+        outcome
+    }
+
+    private suspend fun record(
+        purchase: StorePurchase,
+        customerId: String,
+        isAnonymous: Boolean,
+        completesPurchases: Boolean,
+        ignoringLedger: Boolean,
+        presentedPackageId: String?,
+    ): Outcome {
         val entry = ledger.entry(purchase.purchaseToken)
         if (!ignoringLedger && entry != null && entry.isSynced && entry.customerId == customerId) {
             // Play keeps offering purchases we already reported when a previous
             // run confirmed them but could not acknowledge them.
             completeIfAllowed(purchase, completesPurchases)
-            return@withLock Outcome.AlreadyRecorded
+            return Outcome.AlreadyRecorded
         }
 
         // A retry on a later launch, or a pending purchase that went through,
@@ -102,11 +117,11 @@ internal class PurchaseSubmitter(
                 presentedPackageId = packageId,
             )
         } catch (e: RevFoxException) {
-            return@withLock handleFailure(e, purchase, completesPurchases)
+            return handleFailure(e, purchase, completesPurchases)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            return@withLock Outcome.Deferred(networkFailure(e))
+            return Outcome.Deferred(networkFailure(e))
         }
 
         learnBenefits(response)
@@ -121,13 +136,13 @@ internal class PurchaseSubmitter(
                 "backend accepted purchase ${purchase.describe()} but echoed " +
                     "${response.transaction.id} — leaving it uncompleted"
             }
-            return@withLock Outcome.Unconfirmed(customer)
+            return Outcome.Unconfirmed(customer)
         }
 
         ledger.markSynced(purchase.purchaseToken)
         completeIfAllowed(purchase, completesPurchases)
 
-        Outcome.Recorded(response.transaction.toPublic(purchase.purchaseToken), customer)
+        return Outcome.Recorded(response.transaction.toPublic(purchase.purchaseToken), customer)
     }
 
     private suspend fun handleFailure(

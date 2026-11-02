@@ -19,6 +19,7 @@ import com.revfox.internal.storage.KeyValueStore
 import com.revfox.internal.storage.StorageKeys
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestCoroutineScheduler
@@ -53,6 +54,8 @@ internal class FakeBackend : BackendClient {
     val transferCalls = mutableListOf<Pair<String, String>>()
     val packagesCalls = mutableListOf<List<String>>()
 
+    /** Virtual time each customer call takes, so concurrent calls can overlap. */
+    var customerDelayMs = 0L
     var customerHandler: (CustomerCall) -> CustomerResponse = { customerResponse(it.customerId) }
     var purchaseHandler: (customerId: String, token: String) -> PurchaseResponse = { customerId, token ->
         purchaseResponse(customerId, transactionId = "GPA.$token")
@@ -69,6 +72,7 @@ internal class FakeBackend : BackendClient {
     ): CustomerResponse {
         val call = CustomerCall(customerId, environment, attributes)
         customerCalls += call
+        if (customerDelayMs > 0) delay(customerDelayMs)
         return customerHandler(call)
     }
 
