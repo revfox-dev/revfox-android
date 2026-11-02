@@ -1,4 +1,4 @@
 jdk:
   - openjdk17
 install:
-  - ./gradlew :revfox:publishReleasePublicationToMavenLocal
+  - ./gradlew :revfox:publishToMavenLocal

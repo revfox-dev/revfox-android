@@ -25,7 +25,16 @@ and a stream of customer updates, and you build whatever screen you want on top.
 
 ## Installation
 
-Via [JitPack](https://jitpack.io):
+From Maven Central:
+
+```kotlin
+// build.gradle.kts
+dependencies {
+    implementation("dev.revfox:revfox-android:0.1.0")
+}
+```
+
+Or via [JitPack](https://jitpack.io):
 
 ```kotlin
 // settings.gradle.kts
@@ -40,6 +49,9 @@ dependencies {
     implementation("com.github.revfox-dev:revfox-android:0.1.0")
 }
 ```
+
+Use one, not both: Gradle treats the two group IDs as different libraries, so an app with
+both fails with duplicate classes.
 
 ## Quick start
 
