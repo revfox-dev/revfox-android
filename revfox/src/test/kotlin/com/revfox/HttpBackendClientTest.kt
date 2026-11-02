@@ -18,11 +18,11 @@ import org.junit.Test
 
 class HttpBackendClientTest {
     private val server = MockWebServer()
-    private val client = HttpBackendClient()
+    private lateinit var client: HttpBackendClient
 
     @Before fun setUp() {
         server.start()
-        client.initialize(
+        client = HttpBackendClient(
             RevFoxConfiguration(
                 apiKey = "key",
                 baseUrl = server.url("/api/").toString(),

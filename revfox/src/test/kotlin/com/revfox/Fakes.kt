@@ -51,8 +51,6 @@ internal class FakeBackend : BackendClient {
     }
     var packagesHandler: (List<String>) -> PackagesResponse = { PackagesResponse(success = true) }
 
-    override fun initialize(configuration: RevFoxConfiguration) = Unit
-
     override suspend fun sendCustomerEvent(
         customerId: String,
         environment: RevFoxEnvironment,

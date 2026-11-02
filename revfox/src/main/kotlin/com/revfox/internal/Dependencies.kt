@@ -49,7 +49,7 @@ internal val androidDependencies = DependencyFactory { context, configuration, s
     val storeClient = PlayStoreClient(context, scope)
     Dependencies(
         store = SharedPreferencesStore(context),
-        backendClient = HttpBackendClient(),
+        backendClient = HttpBackendClient(configuration),
         storeClient = storeClient,
         deviceAttributes = AndroidDeviceAttributes(context, storeClient::countryCode),
         environment = configuration.environment ?: defaultEnvironment(context),

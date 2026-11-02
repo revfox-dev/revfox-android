@@ -125,8 +125,6 @@ public class RevFox internal constructor(
             earlyAttributes.clear()
         }
 
-        dependencies.backendClient.initialize(configuration)
-
         // An API key identifies an app, not a rotatable secret. A different key
         // means a different app, so nothing cached for the previous one applies.
         val hash = configuration.apiKey.sha256()

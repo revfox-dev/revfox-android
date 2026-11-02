@@ -20,8 +20,6 @@ import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
 internal interface BackendClient {
-    fun initialize(configuration: RevFoxConfiguration)
-
     suspend fun sendCustomerEvent(
         customerId: String,
         environment: RevFoxEnvironment,
@@ -54,14 +52,9 @@ internal interface BackendClient {
  * status in `userInfo` when the backend answered at all, see [httpStatus].
  */
 internal class HttpBackendClient(
+    private val configuration: RevFoxConfiguration,
     private val client: OkHttpClient = OkHttpClient(),
 ) : BackendClient {
-
-    @Volatile private var configuration: RevFoxConfiguration? = null
-
-    override fun initialize(configuration: RevFoxConfiguration) {
-        this.configuration = configuration
-    }
 
     override suspend fun sendCustomerEvent(
         customerId: String,
@@ -110,9 +103,6 @@ internal class HttpBackendClient(
         bodySerializer: KSerializer<B>,
         responseSerializer: KSerializer<R>,
     ): R {
-        val configuration = configuration
-            ?: throw RevFoxError("not_initialized", "BackendClient is not initialized")
-
         val url = configuration.baseUrl.toHttpUrl().newBuilder()
             .addPathSegment("sdk-events")
             .build()

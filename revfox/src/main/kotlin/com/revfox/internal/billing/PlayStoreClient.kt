@@ -14,6 +14,10 @@ import com.android.billingclient.api.ProductDetails
 import com.android.billingclient.api.Purchase
 import com.android.billingclient.api.QueryProductDetailsParams
 import com.android.billingclient.api.QueryPurchasesParams
+import com.android.billingclient.api.acknowledgePurchase
+import com.android.billingclient.api.consumePurchase
+import com.android.billingclient.api.queryProductDetails
+import com.android.billingclient.api.queryPurchasesAsync
 import com.revfox.RevFoxError
 import com.revfox.internal.log
 import kotlinx.coroutines.CompletableDeferred
@@ -102,17 +106,14 @@ internal class PlayStoreClient(
     private suspend fun queryPurchases(): List<Purchase> {
         if (!connect()) return emptyList()
         return listOf(BillingClient.ProductType.SUBS, BillingClient.ProductType.INAPP).flatMap { type ->
-            suspendCancellableCoroutine { continuation ->
-                client.queryPurchasesAsync(
-                    QueryPurchasesParams.newBuilder().setProductType(type).build(),
-                ) { result, purchases ->
-                    if (result.responseCode != BillingClient.BillingResponseCode.OK) {
-                        log.error { "failed while reading $type purchases: ${result.describe()}" }
-                        continuation.resume(emptyList())
-                    } else {
-                        continuation.resume(purchases)
-                    }
-                }
+            val (result, purchases) = client.queryPurchasesAsync(
+                QueryPurchasesParams.newBuilder().setProductType(type).build(),
+            )
+            if (result.responseCode != BillingClient.BillingResponseCode.OK) {
+                log.error { "failed while reading $type purchases: ${result.describe()}" }
+                emptyList()
+            } else {
+                purchases
             }
         }
     }
@@ -121,16 +122,14 @@ internal class PlayStoreClient(
         if (!consume && purchase.isAcknowledged) return
         if (!connect()) return
 
-        val result: BillingResult = suspendCancellableCoroutine { continuation ->
-            if (consume) {
-                client.consumeAsync(
-                    ConsumeParams.newBuilder().setPurchaseToken(purchase.purchaseToken).build(),
-                ) { result, _ -> continuation.resume(result) }
-            } else {
-                client.acknowledgePurchase(
-                    AcknowledgePurchaseParams.newBuilder().setPurchaseToken(purchase.purchaseToken).build(),
-                ) { result -> continuation.resume(result) }
-            }
+        val result: BillingResult = if (consume) {
+            client.consumePurchase(
+                ConsumeParams.newBuilder().setPurchaseToken(purchase.purchaseToken).build(),
+            ).billingResult
+        } else {
+            client.acknowledgePurchase(
+                AcknowledgePurchaseParams.newBuilder().setPurchaseToken(purchase.purchaseToken).build(),
+            )
         }
 
         if (result.responseCode != BillingClient.BillingResponseCode.OK) {
@@ -166,11 +165,7 @@ internal class PlayStoreClient(
             )
             .build()
 
-        val (result, details) = suspendCancellableCoroutine { continuation ->
-            client.queryProductDetailsAsync(params) { result, queried ->
-                continuation.resume(result to queried.productDetailsList)
-            }
-        }
+        val (result, queried) = client.queryProductDetails(params)
 
         if (result.responseCode != BillingClient.BillingResponseCode.OK) {
             throw RevFoxError(
@@ -179,7 +174,7 @@ internal class PlayStoreClient(
                 userInfo = result.userInfo(),
             )
         }
-        return details.map { it.toStore() }
+        return queried.orEmpty().map { it.toStore() }
     }
 
     override suspend fun launchPurchase(
