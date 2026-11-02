@@ -18,6 +18,7 @@ import com.revfox.RevFoxLogLevel
 import com.revfox.RevFoxPackage
 import com.revfox.RevFoxProduct
 import com.revfox.RevFoxPurchaseResult
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.launch
 
 /** The harness's state, and every SDK call it makes. */
@@ -51,15 +52,15 @@ class ExampleViewModel(application: Application) : AndroidViewModel(application)
         private set
 
     // Read on every recomposition; the status line changes whenever they do.
-    val isInitialized: Boolean get() = RevFox.shared.isInitialized
-    val currentCustomerId: String? get() = RevFox.shared.currentCustomerId
+    val isInitialized: Boolean get() = RevFox.isInitialized
+    val currentCustomerId: String? get() = RevFox.customerId
 
     init {
         // Everything the SDK has to say, including every request and response.
         RevFox.logLevel = logLevel
 
         viewModelScope.launch {
-            RevFox.shared.customerUpdates.collect { update ->
+            RevFox.customer.filterNotNull().collect { update ->
                 customer = update
                 status = "Customer update received."
                 Log.i(
@@ -80,7 +81,7 @@ class ExampleViewModel(application: Application) : AndroidViewModel(application)
         RevFox.logLevel = logLevel
 
         try {
-            RevFox.shared.initialize(
+            RevFox.initialize(
                 getApplication(),
                 RevFoxConfiguration(
                     apiKey = apiKey.trim(),
@@ -99,7 +100,7 @@ class ExampleViewModel(application: Application) : AndroidViewModel(application)
     suspend fun fetchPackage() {
         packageStatus = "Fetching $packageId…"
         try {
-            val fetched = RevFox.shared.fetchPackage(packageId.trim())
+            val fetched = RevFox.fetchPackage(packageId.trim())
             revFoxPackage = fetched
             packageStatus = "Loaded ${fetched.products.size} product(s)."
             Log.i(
@@ -119,7 +120,7 @@ class ExampleViewModel(application: Application) : AndroidViewModel(application)
         purchaseStatus = "Purchasing ${product.id}…"
 
         try {
-            when (val result = RevFox.shared.purchase(activity, product)) {
+            when (val result = RevFox.purchase(activity, product)) {
                 is RevFoxPurchaseResult.Success -> {
                     val (transaction, customer) = result
                     purchaseStatus = "success · tx ${transaction.id} · type ${transaction.type}\n" +
@@ -152,7 +153,7 @@ class ExampleViewModel(application: Application) : AndroidViewModel(application)
         restoreStatus = "Restoring…"
         viewModelScope.launch {
             try {
-                val customer = RevFox.shared.restorePurchases()
+                val customer = RevFox.restorePurchases()
                 restoreStatus = "restored · ${customer.purchases.size} purchase(s)\n" +
                     "benefits: ${customer.benefits.orDash()}"
                 Log.i(

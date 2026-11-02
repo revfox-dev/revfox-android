@@ -1,12 +1,12 @@
 package com.revfox.internal.purchases
 
 import com.revfox.RevFoxCustomer
-import com.revfox.RevFoxErrorCode
 import com.revfox.RevFoxException
 import com.revfox.internal.billing.StoreClient
 import com.revfox.internal.billing.StorePurchase
 import com.revfox.internal.log
 import com.revfox.internal.networking.BackendClient
+import com.revfox.internal.networking.notInitialized
 import com.revfox.internal.networking.toPublic
 import com.revfox.internal.storage.PurchaseLedger
 
@@ -28,8 +28,7 @@ internal class PurchaseRestorer(
 ) {
 
     suspend fun restore(): RevFoxCustomer {
-        val context = context()
-            ?: throw RevFoxException(RevFoxErrorCode.NOT_INITIALIZED, "Call RevFox.shared.initialize first.")
+        val context = context() ?: throw notInitialized()
 
         val result = link(store.ownedPurchases(), context)
         val failure = result.lastFailure

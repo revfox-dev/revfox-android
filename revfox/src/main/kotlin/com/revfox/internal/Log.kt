@@ -7,7 +7,7 @@ import com.revfox.RevFoxLogLevel
 /**
  * Internal diagnostics. Consumers control verbosity through `RevFox.logLevel`
  * and can redirect output with `RevFox.logHandler`; state itself is observed
- * through `customerUpdates` and typed `RevFoxException`s.
+ * through `RevFox.customer` and typed `RevFoxException`s.
  */
 internal val log = SdkLogger()
 

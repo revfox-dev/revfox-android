@@ -17,6 +17,7 @@ import com.revfox.internal.networking.TransactionResponse
 import com.revfox.internal.networking.TransferResponse
 import com.revfox.internal.storage.KeyValueStore
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableSharedFlow
 
 internal class InMemoryStore : KeyValueStore {
@@ -126,7 +127,7 @@ internal class FakeForeground : ForegroundSignal {
     fun enterForeground() = callback?.invoke()
 }
 
-/** Everything a test drives a `RevFox` through. */
+/** Everything a test drives `RevFox` through. */
 internal class Harness(
     val store: InMemoryStore = InMemoryStore(),
     val backend: FakeBackend = FakeBackend(),
@@ -146,8 +147,14 @@ internal class Harness(
         )
     }
 
-    fun revFox(scope: CoroutineScope) = RevFox(factory, scope)
+    fun launch(scope: CoroutineScope, configuration: RevFoxConfiguration): RevFox {
+        RevFox.resetForTesting(factory, scope)
+        RevFox.initialize(testContext, configuration)
+        return RevFox
+    }
 }
+
+internal fun resetRevFox() = RevFox.resetForTesting(Harness().factory, CoroutineScope(Job()))
 
 internal fun configuration(
     customerId: String? = null,

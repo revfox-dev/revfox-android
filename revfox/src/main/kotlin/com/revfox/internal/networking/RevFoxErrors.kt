@@ -83,3 +83,6 @@ internal fun networkFailure(underlying: Throwable): RevFoxException = RevFoxExce
     message = "Could not reach the RevFox backend.",
     cause = underlying,
 )
+
+internal fun notInitialized(): RevFoxException =
+    RevFoxException(RevFoxErrorCode.NOT_INITIALIZED, "Call RevFox.initialize first.")

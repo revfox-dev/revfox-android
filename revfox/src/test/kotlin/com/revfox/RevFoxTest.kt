@@ -4,10 +4,13 @@ import android.app.Activity
 import com.revfox.internal.billing.StorePurchaseFlowResult
 import com.revfox.internal.storage.StorageKeys
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -21,11 +24,9 @@ import java.io.IOException
 private fun TestScope.launched(
     harness: Harness = Harness(),
     configuration: RevFoxConfiguration = configuration(),
-): RevFox {
-    val revFox = harness.revFox(backgroundScope)
-    revFox.initialize(testContext, configuration)
+) {
+    harness.launch(backgroundScope, configuration)
     runCurrent()
-    return revFox
 }
 
 private suspend fun expectError(code: RevFoxErrorCode, httpStatus: Int? = null, block: suspend () -> Unit) {
@@ -40,34 +41,43 @@ private suspend fun expectError(code: RevFoxErrorCode, httpStatus: Int? = null, 
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class LaunchTest {
+    @After fun reset() = resetRevFox()
 
     @Test fun launchSyncsAnAnonymousCustomer() = runTest {
         val h = Harness()
-        val revFox = launched(h)
+        launched(h)
         val call = h.backend.customerCalls.single()
-        assertEquals(revFox.currentCustomerId, call.customerId)
+        assertEquals(RevFox.customerId, call.customerId)
         assertEquals("true", call.attributes!!["\$anonymous"])
         assertEquals("android", call.attributes!!["\$platform"])
-        assertTrue(revFox.customerUpdates.first().isAnonymous)
+        assertTrue(RevFox.customer.filterNotNull().first().isAnonymous)
+    }
+
+    @Test fun collectorAttachedBeforeInitializeSeesTheCustomer() = runTest {
+        RevFox.resetForTesting(Harness().factory, backgroundScope)
+        val seen = async { RevFox.customer.filterNotNull().first() }
+        RevFox.initialize(testContext, configuration())
+        runCurrent()
+        assertTrue(seen.await().isAnonymous)
     }
 
     @Test fun initializingTwiceThrows() = runTest {
-        val revFox = launched()
-        expectError(RevFoxErrorCode.ALREADY_INITIALIZED) { revFox.initialize(testContext, configuration()) }
+        launched()
+        expectError(RevFoxErrorCode.ALREADY_INITIALIZED) { RevFox.initialize(testContext, configuration()) }
     }
 
     @Test fun invalidConfigurationThrows() = runTest {
-        val revFox = Harness().revFox(backgroundScope)
+        RevFox.resetForTesting(Harness().factory, backgroundScope)
         expectError(RevFoxErrorCode.INSECURE_URL) {
-            revFox.initialize(testContext, configuration().copy(baseUrl = "http://localhost"))
+            RevFox.initialize(testContext, configuration().copy(baseUrl = "http://localhost"))
         }
-        assertFalse(revFox.isInitialized)
+        assertFalse(RevFox.isInitialized)
     }
 
     @Test fun callsBeforeInitializeThrow() = runTest {
-        val revFox = Harness().revFox(backgroundScope)
-        expectError(RevFoxErrorCode.NOT_INITIALIZED) { revFox.fetchProducts(listOf("pro")) }
-        expectError(RevFoxErrorCode.NOT_INITIALIZED) { revFox.setCustomer("alice") }
+        RevFox.resetForTesting(Harness().factory, backgroundScope)
+        expectError(RevFoxErrorCode.NOT_INITIALIZED) { RevFox.fetchProducts(listOf("pro")) }
+        expectError(RevFoxErrorCode.NOT_INITIALIZED) { RevFox.setCustomer("alice") }
     }
 
     @Test fun environmentScopesTheRequest() = runTest {
@@ -82,8 +92,8 @@ class LaunchTest {
         launched(h, configuration(customerId = "alice"))
         // Second process, same storage, offline.
         val second = Harness(store = h.store).also { it.backend.customerHandler = { throw IOException() } }
-        val revFox = launched(second, configuration(customerId = "alice"))
-        assertEquals(listOf("pro"), revFox.currentCustomer!!.benefits)
+        launched(second, configuration(customerId = "alice"))
+        assertEquals(listOf("pro"), RevFox.customer.value!!.benefits)
     }
 
     @Test fun relaunchAsAnotherCustomerDropsTheCachedOne() = runTest {
@@ -91,17 +101,17 @@ class LaunchTest {
         h.backend.customerHandler = { customerResponse(it.customerId, benefits = listOf("pro")) }
         launched(h, configuration(customerId = "alice"))
         val second = Harness(store = h.store).also { it.backend.customerHandler = { throw httpError(503) } }
-        val revFox = launched(second, configuration(customerId = "bob"))
-        assertNull(revFox.currentCustomer)
+        launched(second, configuration(customerId = "bob"))
+        assertNull(RevFox.customer.value)
     }
 
     @Test fun anApiKeyChangeWipesTheCache() = runTest {
         val h = Harness()
         launched(h, configuration(customerId = "alice"))
         val second = Harness(store = h.store)
-        val revFox = launched(second, configuration().copy(apiKey = "another-app"))
-        assertTrue(revFox.currentCustomer!!.isAnonymous)
-        assertNotEquals("alice", revFox.currentCustomerId)
+        launched(second, configuration().copy(apiKey = "another-app"))
+        assertTrue(RevFox.customer.value!!.isAnonymous)
+        assertNotEquals("alice", RevFox.customerId)
     }
 
     @Test fun foregroundRefreshesTheCustomer() = runTest {
@@ -115,30 +125,31 @@ class LaunchTest {
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class IdentityTest {
+    @After fun reset() = resetRevFox()
 
     @Test fun signInFromAnonymousCarriesItsPurchasesOver() = runTest {
         val h = Harness()
-        val revFox = launched(h)
-        val anonymousId = revFox.currentCustomerId!!
+        launched(h)
+        val anonymousId = RevFox.customerId!!
         h.storeClient.owned = listOf(storePurchase(accountId = anonymousId), storePurchase(token = "other", accountId = "bob"))
         h.backend.customerHandler = { customerResponse(it.customerId, benefits = if (h.backend.transferCalls.isEmpty()) emptyList() else listOf("pro")) }
 
-        val customer = revFox.setCustomer("alice")
+        val customer = RevFox.setCustomer("alice")
 
         // No alias is sent: the backend no longer takes a previous id.
         assertEquals("alice", h.backend.customerCalls.last().customerId)
         assertEquals(listOf("alice" to "token-1"), h.backend.transferCalls)
         assertEquals(listOf("pro"), customer.benefits)
-        assertEquals("alice", revFox.currentCustomerId)
+        assertEquals("alice", RevFox.customerId)
         assertNull(h.store.read(StorageKeys.CARRY_OVER_FROM))
     }
 
     @Test fun carryOverThatFailedIsRetriedOnTheNextSync() = runTest {
         val h = Harness()
-        val revFox = launched(h)
-        h.storeClient.owned = listOf(storePurchase(accountId = revFox.currentCustomerId))
+        launched(h)
+        h.storeClient.owned = listOf(storePurchase(accountId = RevFox.customerId))
         h.backend.transferHandler = { _, _ -> throw IOException() }
-        revFox.setCustomer("alice")
+        RevFox.setCustomer("alice")
         assertTrue(h.store.read(StorageKeys.CARRY_OVER_FROM) != null)
 
         h.backend.transferHandler = { c, _ -> com.revfox.internal.networking.TransferResponse(customerId = c) }
@@ -150,63 +161,64 @@ class IdentityTest {
 
     @Test fun switchingCustomersCarriesNothingOver() = runTest {
         val h = Harness()
-        val revFox = launched(h, configuration(customerId = "bob"))
+        launched(h, configuration(customerId = "bob"))
         h.storeClient.owned = listOf(storePurchase(accountId = "bob"))
-        revFox.setCustomer("alice")
+        RevFox.setCustomer("alice")
         assertTrue(h.backend.transferCalls.isEmpty())
     }
 
     @Test fun sameIdIsANoOp() = runTest {
         val h = Harness()
-        val revFox = launched(h, configuration(customerId = "alice"))
-        revFox.setCustomer(" alice ")
+        launched(h, configuration(customerId = "alice"))
+        RevFox.setCustomer(" alice ")
         assertEquals(1, h.backend.customerCalls.size)
     }
 
     @Test fun failureLeavesIdentityUnchanged() = runTest {
         val h = Harness()
-        val revFox = launched(h)
-        val anonymousId = revFox.currentCustomerId
+        launched(h)
+        val anonymousId = RevFox.customerId
         h.backend.customerHandler = { throw httpError(503) }
-        expectError(RevFoxErrorCode.HTTP_ERROR, httpStatus = 503) { revFox.setCustomer("alice") }
-        assertEquals(anonymousId, revFox.currentCustomerId)
+        expectError(RevFoxErrorCode.HTTP_ERROR, httpStatus = 503) { RevFox.setCustomer("alice") }
+        assertEquals(anonymousId, RevFox.customerId)
     }
 
     @Test fun emptyIdThrows() = runTest {
-        val revFox = launched()
-        expectError(RevFoxErrorCode.INVALID_CUSTOMER_ID) { revFox.setCustomer("   ") }
+        launched()
+        expectError(RevFoxErrorCode.INVALID_CUSTOMER_ID) { RevFox.setCustomer("   ") }
     }
 
     @Test fun clearMintsAFreshAnonymousCustomerWithoutTheNetwork() = runTest {
         val h = Harness()
         h.backend.customerHandler = { customerResponse(it.customerId, benefits = listOf("pro")) }
-        val revFox = launched(h, configuration(customerId = "alice"))
-        revFox.clearCustomer()
+        launched(h, configuration(customerId = "alice"))
+        RevFox.clearCustomer()
         assertEquals(1, h.backend.customerCalls.size)
-        assertTrue(revFox.currentCustomer!!.isAnonymous)
-        assertTrue(revFox.currentCustomer!!.benefits.isEmpty())
-        assertNotEquals("alice", revFox.currentCustomerId)
+        assertTrue(RevFox.customer.value!!.isAnonymous)
+        assertTrue(RevFox.customer.value!!.benefits.isEmpty())
+        assertNotEquals("alice", RevFox.customerId)
     }
 
     @Test fun anonymousClearThrows() = runTest {
-        val revFox = launched()
-        expectError(RevFoxErrorCode.ALREADY_ANONYMOUS) { revFox.clearCustomer() }
+        launched()
+        expectError(RevFoxErrorCode.ALREADY_ANONYMOUS) { RevFox.clearCustomer() }
     }
 
     @Test fun lateLaunchSyncDoesNotOverwriteANewerCustomer() = runTest {
         val h = Harness()
         h.backend.customerHandler = { customerResponse(it.customerId, benefits = listOf(it.customerId)) }
-        val revFox = h.revFox(backgroundScope)
-        revFox.initialize(testContext, configuration())
+        RevFox.resetForTesting(h.factory, backgroundScope)
+        RevFox.initialize(testContext, configuration())
         // The launch sync has not run yet.
-        revFox.setCustomer("alice")
+        RevFox.setCustomer("alice")
         runCurrent()
-        assertEquals(listOf("alice"), revFox.currentCustomer!!.benefits)
+        assertEquals(listOf("alice"), RevFox.customer.value!!.benefits)
     }
 }
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class AttributesTest {
+    @After fun reset() = resetRevFox()
 
     @Test fun unchangedAttributesAreNotResent() = runTest {
         val h = Harness()
@@ -218,36 +230,36 @@ class AttributesTest {
 
     @Test fun valuesSetBeforeInitializeAreSent() = runTest {
         val h = Harness()
-        val revFox = h.revFox(backgroundScope)
-        revFox.setEmail("ada@example.com")
-        revFox.initialize(testContext, configuration())
+        RevFox.resetForTesting(h.factory, backgroundScope)
+        RevFox.setEmail("ada@example.com")
+        RevFox.initialize(testContext, configuration())
         runCurrent()
         assertEquals("ada@example.com", h.backend.customerCalls.single().attributes!!["\$email"])
     }
 
     @Test fun setterSendsOnlyTheChange() = runTest {
         val h = Harness()
-        val revFox = launched(h)
-        revFox.setAttributes(mapOf("plan" to "team", "\$email" to "ignored"))
+        launched(h)
+        RevFox.setAttributes(mapOf("plan" to "team", "\$email" to "ignored"))
         runCurrent()
         assertEquals(mapOf("plan" to "team"), h.backend.customerCalls.last().attributes)
     }
 
     @Test fun nullClearsTheValue() = runTest {
         val h = Harness()
-        val revFox = launched(h)
-        revFox.setDisplayName("Ada")
+        launched(h)
+        RevFox.setDisplayName("Ada")
         runCurrent()
-        revFox.setDisplayName(null)
+        RevFox.setDisplayName(null)
         runCurrent()
         assertEquals("", h.backend.customerCalls.last().attributes!!["\$display_name"])
     }
 
     @Test fun failedValuesStayPending() = runTest {
         val h = Harness()
-        val revFox = launched(h)
+        launched(h)
         h.backend.customerHandler = { throw IOException() }
-        revFox.setPhoneNumber("+905551234567")
+        RevFox.setPhoneNumber("+905551234567")
         runCurrent()
         h.backend.customerHandler = { customerResponse(it.customerId) }
         h.foreground.enterForeground()
@@ -257,12 +269,12 @@ class AttributesTest {
 
     @Test fun signOutDropsPersonalValuesButKeepsDeviceOnes() = runTest {
         val h = Harness()
-        val revFox = launched(h, configuration(customerId = "alice"))
-        revFox.setEmail("ada@example.com")
-        revFox.setPushToken("fcm-token")
+        launched(h, configuration(customerId = "alice"))
+        RevFox.setEmail("ada@example.com")
+        RevFox.setPushToken("fcm-token")
         runCurrent()
-        revFox.clearCustomer()
-        revFox.setCampaign("spring")
+        RevFox.clearCustomer()
+        RevFox.setCampaign("spring")
         runCurrent()
         val sent = h.backend.customerCalls.last().attributes!!
         assertEquals("fcm-token", sent["\$push_token"])
@@ -271,16 +283,18 @@ class AttributesTest {
 
     @Test fun signInKeepsAnonymousValues() = runTest {
         val h = Harness()
-        val revFox = launched(h)
-        revFox.setAttributes(mapOf("referrer" to "friend"))
+        launched(h)
+        RevFox.setAttributes(mapOf("referrer" to "friend"))
         runCurrent()
-        revFox.setCustomer("alice")
+        RevFox.setCustomer("alice")
         assertEquals("friend", h.backend.customerCalls.last().attributes!!["referrer"])
     }
 }
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class PurchaseTest {
+    @After fun reset() = resetRevFox()
+
     private val activity = Activity()
 
     private fun harness() = Harness().apply {
@@ -290,8 +304,8 @@ class PurchaseTest {
     @Test fun fetchProductsFollowsTheRequestedIds() = runTest {
         val h = harness()
         h.storeClient.products += subscription(id = "max", offers = listOf(basePlan("monthly"), basePlan("yearly", "P1Y")))
-        val revFox = launched(h)
-        val ids = revFox.fetchProducts(listOf("max", "pro:monthly", "unknown")).map { it.id }
+        launched(h)
+        val ids = RevFox.fetchProducts(listOf("max", "pro:monthly", "unknown")).map { it.id }
         assertEquals(listOf("max:monthly", "max:yearly", "pro:monthly"), ids)
     }
 
@@ -303,33 +317,33 @@ class PurchaseTest {
                 benefitsByProduct = mapOf("pro:monthly" to listOf("pro")),
             )
         }
-        val revFox = launched(h)
-        val pkg = revFox.fetchPackage("default")
+        launched(h)
+        val pkg = RevFox.fetchPackage("default")
         assertEquals(listOf("pro:monthly"), pkg.products.map { it.id })
-        expectError(RevFoxErrorCode.PACKAGE_NOT_FOUND) { revFox.fetchPackage("missing") }
+        expectError(RevFoxErrorCode.PACKAGE_NOT_FOUND) { RevFox.fetchPackage("missing") }
     }
 
     @Test fun purchaseAppliesTheIntroductoryOfferAndAnonymousAccountId() = runTest {
         val h = harness()
-        val revFox = launched(h)
+        launched(h)
         h.storeClient.launchResult = StorePurchaseFlowResult.Purchased(listOf(storePurchase()))
-        val product = revFox.fetchProducts(listOf("pro:monthly")).single()
+        val product = RevFox.fetchProducts(listOf("pro:monthly")).single()
 
-        val result = revFox.purchase(activity, product)
+        val result = RevFox.purchase(activity, product)
 
         assertTrue(result is RevFoxPurchaseResult.Success)
-        assertEquals(Triple("pro", "token-monthly-trial", revFox.currentCustomerId), h.storeClient.launches.single())
+        assertEquals(Triple("pro", "token-monthly-trial", RevFox.customerId), h.storeClient.launches.single())
         assertEquals(listOf("token-1" to false), h.storeClient.completed)
     }
 
     @Test fun purchaseWithoutBackendStillSucceeds() = runTest {
         val h = harness()
-        val revFox = launched(h, configuration(customerId = "alice"))
+        launched(h, configuration(customerId = "alice"))
         h.backend.purchaseHandler = { _, _ -> throw IOException() }
         h.storeClient.launchResult = StorePurchaseFlowResult.Purchased(listOf(storePurchase()))
-        val product = revFox.fetchProducts(listOf("pro:monthly")).single()
+        val product = RevFox.fetchProducts(listOf("pro:monthly")).single()
 
-        val result = revFox.purchase(activity, product) as RevFoxPurchaseResult.Success
+        val result = RevFox.purchase(activity, product) as RevFoxPurchaseResult.Success
 
         assertEquals("pro:monthly", result.transaction.productId)
         assertEquals("pro:monthly", result.customer.purchases.single().productId)
@@ -340,37 +354,37 @@ class PurchaseTest {
 
     @Test fun rejectedPurchaseThrows() = runTest {
         val h = harness()
-        val revFox = launched(h)
+        launched(h)
         h.backend.purchaseHandler = { _, _ -> throw httpError(422) }
         h.storeClient.launchResult = StorePurchaseFlowResult.Purchased(listOf(storePurchase()))
-        val product = revFox.fetchProducts(listOf("pro:monthly")).single()
-        expectError(RevFoxErrorCode.HTTP_ERROR, httpStatus = 422) { revFox.purchase(activity, product) }
+        val product = RevFox.fetchProducts(listOf("pro:monthly")).single()
+        expectError(RevFoxErrorCode.HTTP_ERROR, httpStatus = 422) { RevFox.purchase(activity, product) }
     }
 
     @Test fun pendingAndCancelledAreResults() = runTest {
         val h = harness()
-        val revFox = launched(h)
-        val product = revFox.fetchProducts(listOf("pro:monthly")).single()
+        launched(h)
+        val product = RevFox.fetchProducts(listOf("pro:monthly")).single()
         h.storeClient.launchResult = StorePurchaseFlowResult.Purchased(listOf(storePurchase(isPending = true)))
-        assertEquals(RevFoxPurchaseResult.Pending, revFox.purchase(activity, product))
+        assertEquals(RevFoxPurchaseResult.Pending, RevFox.purchase(activity, product))
         h.storeClient.launchResult = StorePurchaseFlowResult.Cancelled
-        assertEquals(RevFoxPurchaseResult.UserCancelled, revFox.purchase(activity, product))
+        assertEquals(RevFoxPurchaseResult.UserCancelled, RevFox.purchase(activity, product))
         assertTrue(h.backend.purchaseCalls.isEmpty())
     }
 
     @Test fun anIneligibleOfferThrows() = runTest {
         val h = harness()
-        val revFox = launched(h)
-        val product = revFox.fetchProducts(listOf("pro:monthly")).single()
+        launched(h)
+        val product = RevFox.fetchProducts(listOf("pro:monthly")).single()
         val offer = product.introductoryOffer!!.copy(id = "gone")
-        expectError(RevFoxErrorCode.OFFER_NOT_FOUND) { revFox.purchase(activity, product, offer) }
+        expectError(RevFoxErrorCode.OFFER_NOT_FOUND) { RevFox.purchase(activity, product, offer) }
     }
 
     @Test fun observerModeRefusesToPurchase() = runTest {
         val h = harness()
-        val revFox = launched(h, configuration(finisher = RevFoxTransactionFinisher.MANUAL))
-        val product = revFox.fetchProducts(listOf("pro:monthly")).single()
-        expectError(RevFoxErrorCode.PURCHASE_UNAVAILABLE) { revFox.purchase(activity, product) }
+        launched(h, configuration(finisher = RevFoxTransactionFinisher.MANUAL))
+        val product = RevFox.fetchProducts(listOf("pro:monthly")).single()
+        expectError(RevFoxErrorCode.PURCHASE_UNAVAILABLE) { RevFox.purchase(activity, product) }
     }
 
     @Test fun launchReplaysUncompletedPurchases() = runTest {
@@ -383,16 +397,17 @@ class PurchaseTest {
 
     @Test fun restoreAppliesTheCustomer() = runTest {
         val h = harness()
-        val revFox = launched(h)
+        launched(h)
         h.storeClient.owned = listOf(storePurchase())
         h.backend.customerHandler = { customerResponse(it.customerId, benefits = listOf("pro")) }
-        assertEquals(listOf("pro"), revFox.restorePurchases().benefits)
-        assertEquals(listOf("pro"), revFox.currentCustomer!!.benefits)
+        assertEquals(listOf("pro"), RevFox.restorePurchases().benefits)
+        assertEquals(listOf("pro"), RevFox.customer.value!!.benefits)
     }
 }
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class DeviceIdentifiersTest {
+    @After fun reset() = resetRevFox()
 
     /** Everything sent after launch, merged. */
     private fun Harness.sentAfterLaunch(): Map<String, String> =
@@ -400,28 +415,28 @@ class DeviceIdentifiersTest {
 
     @Test fun collectingSendsTheAdvertisingId() = runTest {
         val h = Harness()
-        val revFox = launched(h)
-        revFox.advertisingIdReader = { "gaid-1" }
-        revFox.collectDeviceIdentifiers()
+        launched(h)
+        RevFox.advertisingIdReader = { "gaid-1" }
+        RevFox.collectDeviceIdentifiers()
         runCurrent()
         assertEquals("gaid-1", h.sentAfterLaunch()["\$gaid"])
     }
 
     @Test fun nothingIsSentWithoutAnAdvertisingId() = runTest {
         val h = Harness()
-        val revFox = launched(h)
-        revFox.advertisingIdReader = { null }
-        revFox.collectDeviceIdentifiers()
+        launched(h)
+        RevFox.advertisingIdReader = { null }
+        RevFox.collectDeviceIdentifiers()
         runCurrent()
         assertNull(h.sentAfterLaunch()["\$gaid"])
     }
 
     @Test fun collectingBeforeInitializeWaitsForIt() = runTest {
         val h = Harness()
-        val revFox = h.revFox(backgroundScope)
-        revFox.advertisingIdReader = { "gaid-2" }
-        revFox.collectDeviceIdentifiers()
-        revFox.initialize(testContext, configuration())
+        RevFox.resetForTesting(h.factory, backgroundScope)
+        RevFox.advertisingIdReader = { "gaid-2" }
+        RevFox.collectDeviceIdentifiers()
+        RevFox.initialize(testContext, configuration())
         runCurrent()
         val sent = h.backend.customerCalls.fold(emptyMap<String, String>()) { merged, call -> merged + call.attributes.orEmpty() }
         assertEquals("gaid-2", sent["\$gaid"])
@@ -429,9 +444,9 @@ class DeviceIdentifiersTest {
 
     @Test fun attributionIdAlsoSendsTheAdvertisingId() = runTest {
         val h = Harness()
-        val revFox = launched(h)
-        revFox.advertisingIdReader = { "gaid-3" }
-        revFox.setAdjustID("adjust-1")
+        launched(h)
+        RevFox.advertisingIdReader = { "gaid-3" }
+        RevFox.setAdjustID("adjust-1")
         runCurrent()
         val sent = h.sentAfterLaunch()
         assertEquals("adjust-1", sent["\$adjust_id"])
@@ -440,10 +455,10 @@ class DeviceIdentifiersTest {
 
     @Test fun automaticCollectionCanBeTurnedOff() = runTest {
         val h = Harness()
-        val revFox = launched(h)
-        revFox.advertisingIdReader = { "gaid-4" }
-        revFox.automaticDeviceIdentifierCollectionEnabled = false
-        revFox.setAppsflyerID("af-1")
+        launched(h)
+        RevFox.advertisingIdReader = { "gaid-4" }
+        RevFox.automaticDeviceIdentifierCollectionEnabled = false
+        RevFox.setAppsflyerID("af-1")
         runCurrent()
         val sent = h.sentAfterLaunch()
         assertEquals("af-1", sent["\$appsflyer_id"])
@@ -452,9 +467,9 @@ class DeviceIdentifiersTest {
 
     @Test fun userIdsDoNotSendTheAdvertisingId() = runTest {
         val h = Harness()
-        val revFox = launched(h)
-        revFox.advertisingIdReader = { "gaid-5" }
-        revFox.setAmplitudeUserID("amp-1")
+        launched(h)
+        RevFox.advertisingIdReader = { "gaid-5" }
+        RevFox.setAmplitudeUserID("amp-1")
         runCurrent()
         val sent = h.sentAfterLaunch()
         assertEquals("amp-1", sent["\$amplitude_user_id"])
@@ -464,20 +479,21 @@ class DeviceIdentifiersTest {
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class DeviceDetailsOptInTest {
+    @After fun reset() = resetRevFox()
 
     @Test fun deviceDetailsAndIpAreOnlySentAfterOptingIn() = runTest {
         val h = Harness()
         h.deviceAttributes = mapOf("\$platform" to "android", "\$device_model" to "Pixel 9", "\$os_version" to "14 (API 34)")
-        val revFox = h.revFox(backgroundScope)
-        revFox.initialize(testContext, configuration())
+        RevFox.resetForTesting(h.factory, backgroundScope)
+        RevFox.initialize(testContext, configuration())
         runCurrent()
         val launch = h.backend.customerCalls.first().attributes!!
         assertNull(launch["\$device_model"])
         assertNull(launch["\$os_version"])
         assertNull(launch["\$ip"])
 
-        revFox.advertisingIdReader = { null }
-        revFox.collectDeviceIdentifiers()
+        RevFox.advertisingIdReader = { null }
+        RevFox.collectDeviceIdentifiers()
         runCurrent()
         val sent = h.backend.customerCalls.drop(1).fold(emptyMap<String, String>()) { merged, call -> merged + call.attributes.orEmpty() }
         assertEquals("true", sent["\$ip"])
