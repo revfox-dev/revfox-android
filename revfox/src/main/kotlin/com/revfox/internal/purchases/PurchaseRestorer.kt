@@ -7,7 +7,7 @@ import com.revfox.internal.billing.StorePurchase
 import com.revfox.internal.log
 import com.revfox.internal.networking.BackendClient
 import com.revfox.internal.networking.toPublic
-import com.revfox.internal.storage.TransactionLedger
+import com.revfox.internal.storage.PurchaseLedger
 
 /**
  * Answers "I already paid for this" by asking Play what the customer owns and
@@ -20,9 +20,9 @@ import com.revfox.internal.storage.TransactionLedger
  */
 internal class PurchaseRestorer(
     private val store: StoreClient,
-    private val linker: TransactionLinker,
+    private val linker: PurchaseLinker,
     private val backendClient: BackendClient,
-    private val ledger: TransactionLedger,
+    private val ledger: PurchaseLedger,
     private val context: () -> PurchaseContext?,
 ) {
 
@@ -73,12 +73,12 @@ internal class PurchaseRestorer(
 
         for (purchase in purchases) {
             when (val outcome = linker.link(purchase, context.customerId, context.isAnonymous)) {
-                TransactionLinker.Outcome.Linked -> linked++
-                is TransactionLinker.Outcome.Rejected -> {
+                PurchaseLinker.Outcome.Linked -> linked++
+                is PurchaseLinker.Outcome.Rejected -> {
                     lastFailure = outcome.error
                     log.error { "could not link purchase ${purchase.describe()}: ${outcome.error.code} ${outcome.error.message}" }
                 }
-                is TransactionLinker.Outcome.Deferred -> {
+                is PurchaseLinker.Outcome.Deferred -> {
                     lastFailure = outcome.error
                     hasDeferred = true
                     log.error { "could not link purchase ${purchase.describe()}: ${outcome.error.code} ${outcome.error.message}" }

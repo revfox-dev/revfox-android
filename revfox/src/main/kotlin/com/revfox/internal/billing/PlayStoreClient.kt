@@ -91,7 +91,7 @@ internal class PlayStoreClient(
         }
     }
 
-    override suspend fun unfinished(): List<StorePurchase> =
+    override suspend fun uncompleted(): List<StorePurchase> =
         queryPurchases().filter { it.purchaseState == Purchase.PurchaseState.PURCHASED && !it.isAcknowledged }
             .map(StorePurchase::from)
 
@@ -118,7 +118,7 @@ internal class PlayStoreClient(
         }
     }
 
-    override suspend fun finish(purchase: StorePurchase, consume: Boolean) {
+    override suspend fun complete(purchase: StorePurchase, consume: Boolean) {
         if (!consume && purchase.isAcknowledged) return
         if (!connect()) return
 

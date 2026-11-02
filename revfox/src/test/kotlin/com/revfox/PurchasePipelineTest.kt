@@ -3,13 +3,13 @@ package com.revfox
 import com.revfox.internal.purchases.OfflineCustomerBuilder
 import com.revfox.internal.purchases.PurchaseContext
 import com.revfox.internal.purchases.PurchaseRestorer
-import com.revfox.internal.purchases.TransactionLinker
-import com.revfox.internal.purchases.TransactionObserver
-import com.revfox.internal.purchases.TransactionSubmitter
-import com.revfox.internal.purchases.TransactionSubmitter.Outcome
+import com.revfox.internal.purchases.PurchaseLinker
+import com.revfox.internal.purchases.PurchaseObserver
+import com.revfox.internal.purchases.PurchaseSubmitter
+import com.revfox.internal.purchases.PurchaseSubmitter.Outcome
 import com.revfox.internal.purchases.shortHash
-import com.revfox.internal.storage.PreferencesBenefitMapStore
-import com.revfox.internal.storage.PreferencesTransactionLedger
+import com.revfox.internal.storage.BenefitMap
+import com.revfox.internal.storage.PurchaseLedger
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -24,26 +24,26 @@ import java.util.Date
 internal class Pipeline(consumables: Set<String> = emptySet()) {
     val backend = FakeBackend()
     val store = FakeStoreClient()
-    val ledger = PreferencesTransactionLedger(InMemoryStore())
-    val benefitMap = PreferencesBenefitMapStore(InMemoryStore())
-    val submitter = TransactionSubmitter(backend, ledger, benefitMap, store, consumables)
-    val linker = TransactionLinker(backend, submitter)
+    val ledger = PurchaseLedger(InMemoryStore())
+    val benefitMap = BenefitMap(InMemoryStore())
+    val submitter = PurchaseSubmitter(backend, ledger, benefitMap, store, consumables)
+    val linker = PurchaseLinker(backend, submitter)
     var context: PurchaseContext? = PurchaseContext("alice", false, RevFoxEnvironment.PRODUCTION, true)
     val restorer = PurchaseRestorer(store, linker, backend, ledger) { context }
 
     suspend fun submit(purchase: StorePurchaseAlias = storePurchase(), customerId: String = "alice", finishes: Boolean = true) =
-        submitter.submit(purchase, customerId, isAnonymous = false, finishesTransactions = finishes)
+        submitter.submit(purchase, customerId, isAnonymous = false, completesPurchases = finishes)
 }
 
 private typealias StorePurchaseAlias = com.revfox.internal.billing.StorePurchase
 
-class TransactionSubmitterTest {
+class PurchaseSubmitterTest {
 
     @Test fun confirmedPurchaseIsFinished() = runTest {
         val p = Pipeline()
         val outcome = p.submit()
         assertTrue(outcome is Outcome.Recorded)
-        assertEquals(listOf("token-1" to false), p.store.finished)
+        assertEquals(listOf("token-1" to false), p.store.completed)
         assertTrue(p.ledger.entry("token-1")!!.isSynced)
     }
 
@@ -63,14 +63,14 @@ class TransactionSubmitterTest {
         val p = Pipeline()
         p.backend.purchaseHandler = { c, _ -> purchaseResponse(c, "GPA.someone-else") }
         assertTrue(p.submit() is Outcome.Unconfirmed)
-        assertTrue(p.store.finished.isEmpty())
+        assertTrue(p.store.completed.isEmpty())
     }
 
     @Test fun rejectedPurchaseIsFinished() = runTest {
         val p = Pipeline()
         p.backend.purchaseHandler = { _, _ -> throw httpError(422) }
         assertTrue(p.submit() is Outcome.Rejected)
-        assertEquals(1, p.store.finished.size)
+        assertEquals(1, p.store.completed.size)
         assertEquals(null, p.ledger.entry("token-1"))
     }
 
@@ -78,7 +78,7 @@ class TransactionSubmitterTest {
         val p = Pipeline()
         p.backend.purchaseHandler = { _, _ -> throw httpError(400, "play store service account credentials are required") }
         assertTrue(p.submit() is Outcome.Deferred)
-        assertTrue(p.store.finished.isEmpty())
+        assertTrue(p.store.completed.isEmpty())
     }
 
     @Test fun networkFailureDefers() = runTest {
@@ -87,7 +87,7 @@ class TransactionSubmitterTest {
         val outcome = p.submit()
         assertTrue(outcome is Outcome.Deferred)
         assertEquals("network_failure", (outcome as Outcome.Deferred).error.code)
-        assertTrue(p.store.finished.isEmpty())
+        assertTrue(p.store.completed.isEmpty())
         assertFalse(p.ledger.entry("token-1")!!.isSynced)
     }
 
@@ -96,7 +96,7 @@ class TransactionSubmitterTest {
         p.submit()
         assertEquals(Outcome.AlreadyRecorded, p.submit())
         assertEquals(1, p.backend.purchaseCalls.size)
-        assertEquals(2, p.store.finished.size)
+        assertEquals(2, p.store.completed.size)
     }
 
     @Test fun replayForDifferentCustomerIsSent() = runTest {
@@ -111,13 +111,13 @@ class TransactionSubmitterTest {
         p.submit(finishes = false)
         p.backend.purchaseHandler = { _, _ -> throw httpError(422) }
         p.submit(storePurchase(token = "token-2", orderId = "GPA.token-2"), finishes = false)
-        assertTrue(p.store.finished.isEmpty())
+        assertTrue(p.store.completed.isEmpty())
     }
 
     @Test fun consumablesAreConsumed() = runTest {
         val p = Pipeline(consumables = setOf("coins"))
         p.submit(storePurchase(productId = "coins"))
-        assertEquals(listOf("token-1" to true), p.store.finished)
+        assertEquals(listOf("token-1" to true), p.store.completed)
     }
 
     @Test fun benefitsAreLearnedFromConfirmedPurchases() = runTest {
@@ -136,18 +136,18 @@ class TransactionSubmitterTest {
     }
 }
 
-class TransactionLinkerTest {
+class PurchaseLinkerTest {
 
     @Test fun transferLinks() = runTest {
         val p = Pipeline()
-        assertEquals(TransactionLinker.Outcome.Linked, p.linker.link(storePurchase(), "alice", false))
+        assertEquals(PurchaseLinker.Outcome.Linked, p.linker.link(storePurchase(), "alice", false))
         assertEquals(listOf("alice" to "token-1"), p.backend.transferCalls)
     }
 
     @Test fun alreadyOwnedLinks() = runTest {
         val p = Pipeline()
         p.backend.transferHandler = { _, _ -> throw httpError(400, "transaction already belongs to customer") }
-        assertEquals(TransactionLinker.Outcome.Linked, p.linker.link(storePurchase(), "alice", false))
+        assertEquals(PurchaseLinker.Outcome.Linked, p.linker.link(storePurchase(), "alice", false))
     }
 
     @Test fun unknownFallsBackToPurchaseIgnoringLedgerWithoutFinishing() = runTest {
@@ -155,52 +155,52 @@ class TransactionLinkerTest {
         p.ledger.markPending("token-1", "alice")
         p.ledger.markSynced("token-1")
         p.backend.transferHandler = { _, _ -> throw httpError(400, "transaction not found") }
-        assertEquals(TransactionLinker.Outcome.Linked, p.linker.link(storePurchase(), "alice", false))
+        assertEquals(PurchaseLinker.Outcome.Linked, p.linker.link(storePurchase(), "alice", false))
         assertEquals(1, p.backend.purchaseCalls.size)
-        assertTrue(p.store.finished.isEmpty())
+        assertTrue(p.store.completed.isEmpty())
     }
 
     @Test fun offlineDefers() = runTest {
         val p = Pipeline()
         p.backend.transferHandler = { _, _ -> throw IOException() }
-        assertTrue(p.linker.link(storePurchase(), "alice", false) is TransactionLinker.Outcome.Deferred)
+        assertTrue(p.linker.link(storePurchase(), "alice", false) is PurchaseLinker.Outcome.Deferred)
     }
 
     @Test fun permanentRejectionIsReported() = runTest {
         val p = Pipeline()
         p.backend.transferHandler = { _, _ -> throw httpError(422) }
-        assertTrue(p.linker.link(storePurchase(), "alice", false) is TransactionLinker.Outcome.Rejected)
+        assertTrue(p.linker.link(storePurchase(), "alice", false) is PurchaseLinker.Outcome.Rejected)
     }
 }
 
 @OptIn(ExperimentalCoroutinesApi::class)
-class TransactionObserverTest {
+class PurchaseObserverTest {
 
     private fun observer(p: Pipeline, customers: MutableList<RevFoxCustomer>) =
-        TransactionObserver(p.store, p.submitter, { p.context }) { customers += it }
+        PurchaseObserver(p.store, p.submitter, { p.context }) { customers += it }
 
-    @Test fun drainReportsUnfinishedPurchases() = runTest {
+    @Test fun replayReportsUncompletedPurchases() = runTest {
         val p = Pipeline()
         val customers = mutableListOf<RevFoxCustomer>()
-        p.store.unfinished = listOf(storePurchase())
-        observer(p, customers).drainUnfinished()
+        p.store.uncompleted = listOf(storePurchase())
+        observer(p, customers).replayUncompleted()
         assertEquals(1, p.backend.purchaseCalls.size)
         assertEquals(1, customers.size)
     }
 
     @Test fun drainIsSkippedInObserverMode() = runTest {
         val p = Pipeline()
-        p.context = p.context!!.copy(finishesTransactions = false)
-        p.store.unfinished = listOf(storePurchase())
-        observer(p, mutableListOf()).drainUnfinished()
+        p.context = p.context!!.copy(completesPurchases = false)
+        p.store.uncompleted = listOf(storePurchase())
+        observer(p, mutableListOf()).replayUncompleted()
         assertTrue(p.backend.purchaseCalls.isEmpty())
     }
 
     @Test fun drainDoesNothingWithoutContext() = runTest {
         val p = Pipeline()
         p.context = null
-        p.store.unfinished = listOf(storePurchase())
-        observer(p, mutableListOf()).drainUnfinished()
+        p.store.uncompleted = listOf(storePurchase())
+        observer(p, mutableListOf()).replayUncompleted()
         assertTrue(p.backend.purchaseCalls.isEmpty())
     }
 
@@ -219,8 +219,8 @@ class TransactionObserverTest {
         val p = Pipeline()
         val customers = mutableListOf<RevFoxCustomer>()
         p.backend.purchaseHandler = { _, _ -> throw IOException() }
-        p.store.unfinished = listOf(storePurchase())
-        observer(p, customers).drainUnfinished()
+        p.store.uncompleted = listOf(storePurchase())
+        observer(p, customers).replayUncompleted()
         assertTrue(customers.isEmpty())
     }
 }
@@ -304,7 +304,7 @@ class PurchaseRestorerTest {
 }
 
 class OfflineCustomerBuilderTest {
-    private val benefitMap = PreferencesBenefitMapStore(InMemoryStore())
+    private val benefitMap = BenefitMap(InMemoryStore())
     private val builder = OfflineCustomerBuilder(benefitMap)
 
     private fun build(cached: RevFoxCustomer? = null, owned: List<StorePurchaseAlias> = emptyList(), including: StorePurchaseAlias? = null) =

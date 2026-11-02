@@ -14,12 +14,12 @@ import kotlinx.coroutines.launch
  *
  * This is what makes Play's unacknowledged-purchase list usable as a retry
  * queue. Pending payments that completed, purchases from the Play Store app
- * and anything left unfinished because the backend was unreachable at the time
+ * and anything left uncompleted because the backend was unreachable at the time
  * all surface here.
  */
-internal class TransactionObserver(
+internal class PurchaseObserver(
     private val store: StoreClient,
-    private val submitter: TransactionSubmitter,
+    private val submitter: PurchaseSubmitter,
     private val context: () -> PurchaseContext?,
     private val onCustomer: (RevFoxCustomer) -> Unit,
 ) {
@@ -36,22 +36,22 @@ internal class TransactionObserver(
     }
 
     /**
-     * Reports everything Play still considers unfinished.
+     * Reports everything Play still considers uncompleted.
      *
      * Skipped in observer mode: an unacknowledged purchase there is the host
      * app's, deliberately held open until their own backend delivers whatever
      * it grants. Reporting is harmless but reaching into that backlog is not
      * this SDK's business.
      */
-    suspend fun drainUnfinished() {
+    suspend fun replayUncompleted() {
         val context = context() ?: return
-        if (!context.finishesTransactions) return
+        if (!context.completesPurchases) return
 
-        val pending = store.unfinished()
+        val pending = store.uncompleted()
         if (pending.isEmpty()) return
 
-        log.info { "replaying ${pending.size} unfinished purchase(s)" }
-        pending.forEach { handle(it, source = "unfinished") }
+        log.info { "replaying ${pending.size} uncompleted purchase(s)" }
+        pending.forEach { handle(it, source = "uncompleted") }
     }
 
     @Synchronized
@@ -75,11 +75,11 @@ internal class TransactionObserver(
             purchase,
             customerId = context.customerId,
             isAnonymous = context.isAnonymous,
-            finishesTransactions = context.finishesTransactions,
+            completesPurchases = context.completesPurchases,
         )
         when (outcome) {
-            is TransactionSubmitter.Outcome.Recorded -> onCustomer(outcome.customer)
-            is TransactionSubmitter.Outcome.Unconfirmed -> onCustomer(outcome.customer)
+            is PurchaseSubmitter.Outcome.Recorded -> onCustomer(outcome.customer)
+            is PurchaseSubmitter.Outcome.Unconfirmed -> onCustomer(outcome.customer)
             else -> Unit
         }
     }

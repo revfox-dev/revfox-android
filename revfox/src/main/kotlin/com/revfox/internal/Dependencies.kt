@@ -15,14 +15,8 @@ import com.revfox.internal.billing.PlayStoreClient
 import com.revfox.internal.billing.StoreClient
 import com.revfox.internal.networking.BackendClient
 import com.revfox.internal.networking.HttpBackendClient
-import com.revfox.internal.storage.BenefitMapStore
-import com.revfox.internal.storage.CustomerCache
 import com.revfox.internal.storage.KeyValueStore
-import com.revfox.internal.storage.PreferencesBenefitMapStore
-import com.revfox.internal.storage.PreferencesCustomerCache
-import com.revfox.internal.storage.PreferencesTransactionLedger
 import com.revfox.internal.storage.SharedPreferencesStore
-import com.revfox.internal.storage.TransactionLedger
 import kotlinx.coroutines.CoroutineScope
 
 /**
@@ -36,9 +30,6 @@ internal class Dependencies(
     val deviceAttributes: DeviceAttributes,
     val environment: RevFoxEnvironment,
     val foreground: ForegroundSignal,
-    val customerCache: CustomerCache = PreferencesCustomerCache(store),
-    val transactionLedger: TransactionLedger = PreferencesTransactionLedger(store),
-    val benefitMap: BenefitMapStore = PreferencesBenefitMapStore(store),
 )
 
 internal fun interface DependencyFactory {

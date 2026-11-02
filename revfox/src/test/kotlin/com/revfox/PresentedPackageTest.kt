@@ -13,14 +13,14 @@ class PresentedPackageTest {
 
     @Test fun purchaseReportsItsPackage() = runTest {
         val p = Pipeline()
-        p.submitter.submit(storePurchase(), "alice", isAnonymous = false, finishesTransactions = true, presentedPackageId = "premium")
+        p.submitter.submit(storePurchase(), "alice", isAnonymous = false, completesPurchases = true, presentedPackageId = "premium")
         assertEquals(listOf<String?>("premium"), p.backend.purchasePackageIds)
     }
 
     @Test fun retriedPostKeepsThePackage() = runTest {
         val p = Pipeline()
         p.backend.purchaseHandler = { _, _ -> throw IOException("offline") }
-        p.submitter.submit(storePurchase(), "alice", isAnonymous = false, finishesTransactions = true, presentedPackageId = "premium")
+        p.submitter.submit(storePurchase(), "alice", isAnonymous = false, completesPurchases = true, presentedPackageId = "premium")
         // A later launch offers the purchase again, without the purchase call
         // that knew the package.
         p.backend.purchaseHandler = { c, _ -> purchaseResponse(c, "GPA.token-1") }

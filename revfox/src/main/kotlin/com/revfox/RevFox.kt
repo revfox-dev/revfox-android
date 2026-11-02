@@ -8,7 +8,6 @@ import com.revfox.internal.DependencyFactory
 import com.revfox.internal.androidDependencies
 import com.revfox.internal.attributes.AttributeKey
 import com.revfox.internal.attributes.AttributeStore
-import com.revfox.internal.attributes.PreferencesAttributeStore
 import com.revfox.internal.attributes.readGoogleAdvertisingId
 import com.revfox.internal.billing.StoreProductType
 import com.revfox.internal.billing.StorePurchase
@@ -20,15 +19,18 @@ import com.revfox.internal.networking.networkFailure
 import com.revfox.internal.networking.toPublic
 import com.revfox.internal.purchases.OfflineCustomerBuilder
 import com.revfox.internal.purchases.PurchaseContext
+import com.revfox.internal.purchases.PurchaseLinker
+import com.revfox.internal.purchases.PurchaseObserver
 import com.revfox.internal.purchases.PurchaseRestorer
-import com.revfox.internal.purchases.TransactionLinker
-import com.revfox.internal.purchases.TransactionObserver
-import com.revfox.internal.purchases.TransactionSubmitter
+import com.revfox.internal.purchases.PurchaseSubmitter
 import com.revfox.internal.purchases.toLocalTransaction
 import com.revfox.internal.sha256
+import com.revfox.internal.storage.BenefitMap
+import com.revfox.internal.storage.CustomerCache
 import com.revfox.internal.storage.CustomerIdentityStore
 import com.revfox.internal.storage.CustomerIdentityStore.Identity
 import com.revfox.internal.storage.CustomerIdentityStore.Transition
+import com.revfox.internal.storage.PurchaseLedger
 import com.revfox.internal.storage.StorageKeys
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineExceptionHandler
@@ -98,8 +100,6 @@ public class RevFox internal constructor(
 
     private val customerState = MutableStateFlow<RevFoxCustomer?>(null)
 
-    // region Lifecycle
-
     /**
      * Configures the SDK. Call once, as early in launch as you can — typically
      * from `Application.onCreate`.
@@ -136,7 +136,7 @@ public class RevFox internal constructor(
         val transition = components.identityStore.resolve(configuration.customerId)
         persist(transition)
 
-        dependencies.customerCache.read()?.let(::emitCustomer)
+        components.customerCache.read()?.let(::emitCustomer)
 
         syncCustomer(transition)
         startObservingTransactions(components)
@@ -159,10 +159,6 @@ public class RevFox internal constructor(
      * answers.
      */
     public val customerUpdates: Flow<RevFoxCustomer> = customerState.filterNotNull()
-
-    // endregion
-
-    // region Identity
 
     /**
      * Tells RevFox which of your customers is using the app.
@@ -244,9 +240,6 @@ public class RevFox internal constructor(
         )
     }
 
-    // endregion
-
-    // region Attributes
     //
     // Attributes describe a customer on the dashboard. RevFox reports the
     // device, app and locale on its own; everything personal comes from these
@@ -472,10 +465,6 @@ public class RevFox internal constructor(
         syncAttributes()
     }
 
-    // endregion
-
-    // region Products
-
     /**
      * Resolves a package configured on the RevFox dashboard into the products
      * Google Play can actually sell right now.
@@ -489,7 +478,7 @@ public class RevFox internal constructor(
         val response = components.dependencies.backendClient.sendPackagesEvent(listOf(id))
         // Learning what each product unlocks here is what lets a purchase made
         // later without a reachable backend still report the right benefits.
-        response.benefitsByProduct?.let(components.dependencies.benefitMap::merge)
+        response.benefitsByProduct?.let(components.benefitMap::merge)
 
         val pkg = response.packages.orEmpty().firstOrNull { it.packageIdentifier == id }
             ?: throw RevFoxError("package_not_found", "No package \"$id\" is configured for this app and store.")
@@ -527,10 +516,6 @@ public class RevFox internal constructor(
         }.distinctBy { it.id }
     }
 
-    // endregion
-
-    // region Purchase
-
     /**
      * Buys a product and reports it to the backend.
      *
@@ -562,7 +547,7 @@ public class RevFox internal constructor(
         val components = requireComponents()
         val context = currentContext() ?: throw notInitialized()
 
-        if (!context.finishesTransactions) {
+        if (!context.completesPurchases) {
             throw RevFoxError(
                 "purchase_unavailable",
                 "purchase() drives Play Billing itself, which conflicts with " +
@@ -667,15 +652,15 @@ public class RevFox internal constructor(
             isAnonymous = context.isAnonymous,
             // Deliberately never finishes here, in either mode. The caller
             // already owns this purchase's lifecycle.
-            finishesTransactions = false,
+            completesPurchases = false,
         )
 
         return when (outcome) {
-            is TransactionSubmitter.Outcome.Recorded -> outcome.customer.also(::apply)
-            is TransactionSubmitter.Outcome.Unconfirmed -> outcome.customer.also(::apply)
-            is TransactionSubmitter.Outcome.Rejected -> throw outcome.error
-            is TransactionSubmitter.Outcome.Deferred -> throw outcome.error
-            TransactionSubmitter.Outcome.AlreadyRecorded ->
+            is PurchaseSubmitter.Outcome.Recorded -> outcome.customer.also(::apply)
+            is PurchaseSubmitter.Outcome.Unconfirmed -> outcome.customer.also(::apply)
+            is PurchaseSubmitter.Outcome.Rejected -> throw outcome.error
+            is PurchaseSubmitter.Outcome.Deferred -> throw outcome.error
+            PurchaseSubmitter.Outcome.AlreadyRecorded ->
                 currentCustomer ?: offlineCustomer(context, components, including = storePurchase)
         }
     }
@@ -712,32 +697,32 @@ public class RevFox internal constructor(
             purchase,
             customerId = context.customerId,
             isAnonymous = context.isAnonymous,
-            finishesTransactions = context.finishesTransactions,
+            completesPurchases = context.completesPurchases,
             presentedPackageId = presentedPackageId,
         )
 
         return when (outcome) {
-            is TransactionSubmitter.Outcome.Recorded -> {
+            is PurchaseSubmitter.Outcome.Recorded -> {
                 apply(outcome.customer)
-                RevFoxPurchaseResult.Success(outcome.transaction, outcome.customer)
+                RevFoxPurchaseResult.Success(outcome.purchase, outcome.customer)
             }
 
-            is TransactionSubmitter.Outcome.Unconfirmed -> {
+            is PurchaseSubmitter.Outcome.Unconfirmed -> {
                 apply(outcome.customer)
                 RevFoxPurchaseResult.Success(localTransaction(purchase, context, components), outcome.customer)
             }
 
             // The backend looked at this purchase and refused it. Reporting
             // success would grant access the server will never agree to.
-            is TransactionSubmitter.Outcome.Rejected -> throw outcome.error
+            is PurchaseSubmitter.Outcome.Rejected -> throw outcome.error
 
-            is TransactionSubmitter.Outcome.Deferred -> {
+            is PurchaseSubmitter.Outcome.Deferred -> {
                 val customer = offlineCustomer(context, components, including = purchase)
                 apply(customer)
                 RevFoxPurchaseResult.Success(localTransaction(purchase, context, components), customer)
             }
 
-            TransactionSubmitter.Outcome.AlreadyRecorded -> {
+            PurchaseSubmitter.Outcome.AlreadyRecorded -> {
                 val customer = currentCustomer ?: offlineCustomer(context, components, including = purchase)
                 RevFoxPurchaseResult.Success(localTransaction(purchase, context, components), customer)
             }
@@ -748,7 +733,7 @@ public class RevFox internal constructor(
         purchase.toLocalTransaction(
             customerId = context.customerId,
             environment = context.environment,
-            benefits = components.dependencies.benefitMap.benefits(purchase.productId),
+            benefits = components.benefitMap.benefits(purchase.productId),
         )
 
     private fun offlineCustomer(
@@ -759,16 +744,12 @@ public class RevFox internal constructor(
         customerId = context.customerId,
         isAnonymous = context.isAnonymous,
         environment = context.environment,
-        cached = components.dependencies.customerCache.read(),
+        cached = components.customerCache.read(),
         // Only what was just bought is known to be this customer's; the Play
         // account may hold someone else's purchases as well.
         owned = emptyList(),
         including = including,
     )
-
-    // endregion
-
-    // region Internals
 
     /** Everything built at [initialize]. */
     private class Components(
@@ -778,16 +759,19 @@ public class RevFox internal constructor(
         onCustomer: (RevFoxCustomer) -> Unit,
     ) {
         val identityStore = CustomerIdentityStore(dependencies.store)
-        val attributeStore: AttributeStore = PreferencesAttributeStore(dependencies.store)
-        val offlineCustomerBuilder = OfflineCustomerBuilder(dependencies.benefitMap)
-        val submitter = TransactionSubmitter(
+        val attributeStore = AttributeStore(dependencies.store)
+        val customerCache = CustomerCache(dependencies.store)
+        val purchaseLedger = PurchaseLedger(dependencies.store)
+        val benefitMap = BenefitMap(dependencies.store)
+        val offlineCustomerBuilder = OfflineCustomerBuilder(benefitMap)
+        val submitter = PurchaseSubmitter(
             backendClient = dependencies.backendClient,
-            ledger = dependencies.transactionLedger,
-            benefitMap = dependencies.benefitMap,
+            ledger = purchaseLedger,
+            benefitMap = benefitMap,
             store = dependencies.storeClient,
             consumableProductIds = configuration.consumableProductIds,
         )
-        val observer = TransactionObserver(
+        val observer = PurchaseObserver(
             store = dependencies.storeClient,
             submitter = submitter,
             context = context,
@@ -795,9 +779,9 @@ public class RevFox internal constructor(
         )
         val restorer = PurchaseRestorer(
             store = dependencies.storeClient,
-            linker = TransactionLinker(dependencies.backendClient, submitter),
+            linker = PurchaseLinker(dependencies.backendClient, submitter),
             backendClient = dependencies.backendClient,
-            ledger = dependencies.transactionLedger,
+            ledger = purchaseLedger,
             context = context,
         )
     }
@@ -832,7 +816,7 @@ public class RevFox internal constructor(
             customerId = identity.id,
             isAnonymous = identity.isAnonymous,
             environment = components.dependencies.environment,
-            finishesTransactions = configuration.transactionFinisher == RevFoxTransactionFinisher.AUTOMATIC,
+            completesPurchases = configuration.transactionFinisher == RevFoxTransactionFinisher.AUTOMATIC,
         )
     }
 
@@ -841,7 +825,7 @@ public class RevFox internal constructor(
         val identity = transition.identity
         val store = components.dependencies.store
 
-        if (transition.discardsCachedCustomer) components.dependencies.customerCache.clear()
+        if (transition.discardsCachedCustomer) components.customerCache.clear()
 
         components.identityStore.persist(identity)
         components.attributeStore.adopt(identity.id, transition.previousId)
@@ -998,11 +982,11 @@ public class RevFox internal constructor(
      */
     private fun startObservingTransactions(components: Components) {
         components.observer.start(scope)
-        scope.launch { components.observer.drainUnfinished() }
+        scope.launch { components.observer.replayUncompleted() }
     }
 
     private fun apply(customer: RevFoxCustomer) {
-        requireComponents().dependencies.customerCache.write(customer)
+        requireComponents().customerCache.write(customer)
         emitCustomer(customer)
     }
 
@@ -1028,9 +1012,9 @@ public class RevFox internal constructor(
 
     private fun wipeCache(components: Components) {
         val dependencies = components.dependencies
-        dependencies.customerCache.clear()
-        dependencies.transactionLedger.clear()
-        dependencies.benefitMap.clear()
+        components.customerCache.clear()
+        components.purchaseLedger.clear()
+        components.benefitMap.clear()
         dependencies.store.delete(StorageKeys.API_KEY_HASH)
         dependencies.store.delete(StorageKeys.CARRY_OVER_FROM)
         components.identityStore.clear()
@@ -1046,5 +1030,4 @@ public class RevFox internal constructor(
 
     private fun alreadyInitialized() = RevFoxError("already_initialized", "RevFox is already initialized.")
 
-    // endregion
 }

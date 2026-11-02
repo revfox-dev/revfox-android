@@ -17,9 +17,9 @@ import kotlinx.coroutines.CancellationException
  * the purchase there is nothing to move, so the purchase is reported as new
  * instead.
  */
-internal class TransactionLinker(
+internal class PurchaseLinker(
     private val backendClient: BackendClient,
-    private val submitter: TransactionSubmitter,
+    private val submitter: PurchaseSubmitter,
 ) {
 
     sealed interface Outcome {
@@ -55,10 +55,10 @@ internal class TransactionLinker(
             purchase,
             customerId = customerId,
             isAnonymous = isAnonymous,
-            // Never finishes, in either mode — linking does not own any
+            // Never completes, in either mode — linking does not own any
             // purchase's lifecycle, so the caller's mode must not reach this
             // call.
-            finishesTransactions = false,
+            completesPurchases = false,
             // The backend has just answered that this purchase does not exist,
             // which outranks a local ledger claiming it was synced. The ledger
             // is wiped on an api key change but not on a base url one, so
@@ -68,12 +68,12 @@ internal class TransactionLinker(
             ignoringLedger = true,
         )
         return when (outcome) {
-            is TransactionSubmitter.Outcome.Recorded,
-            is TransactionSubmitter.Outcome.Unconfirmed,
-            TransactionSubmitter.Outcome.AlreadyRecorded,
+            is PurchaseSubmitter.Outcome.Recorded,
+            is PurchaseSubmitter.Outcome.Unconfirmed,
+            PurchaseSubmitter.Outcome.AlreadyRecorded,
             -> Outcome.Linked
-            is TransactionSubmitter.Outcome.Rejected -> Outcome.Rejected(outcome.error)
-            is TransactionSubmitter.Outcome.Deferred -> Outcome.Deferred(outcome.error)
+            is PurchaseSubmitter.Outcome.Rejected -> Outcome.Rejected(outcome.error)
+            is PurchaseSubmitter.Outcome.Deferred -> Outcome.Deferred(outcome.error)
         }
     }
 }

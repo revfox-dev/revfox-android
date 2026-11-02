@@ -318,7 +318,7 @@ class PurchaseTest {
 
         assertTrue(result is RevFoxPurchaseResult.Success)
         assertEquals(Triple("pro", "token-monthly-trial", revFox.currentCustomerId), h.storeClient.launches.single())
-        assertEquals(listOf("token-1" to false), h.storeClient.finished)
+        assertEquals(listOf("token-1" to false), h.storeClient.completed)
     }
 
     @Test fun purchaseWithoutBackendStillSucceeds() = runTest {
@@ -333,7 +333,7 @@ class PurchaseTest {
         assertEquals("pro:monthly", result.transaction.productId)
         assertEquals("pro:monthly", result.customer.purchases.single().productId)
         // Left for a later launch to report.
-        assertTrue(h.storeClient.finished.isEmpty())
+        assertTrue(h.storeClient.completed.isEmpty())
         assertNull(h.storeClient.launches.single().third)
     }
 
@@ -372,12 +372,12 @@ class PurchaseTest {
         expectError("purchase_unavailable") { revFox.purchase(activity, product) }
     }
 
-    @Test fun launchReplaysUnfinishedPurchases() = runTest {
+    @Test fun launchReplaysUncompletedPurchases() = runTest {
         val h = harness()
-        h.storeClient.unfinished = listOf(storePurchase())
+        h.storeClient.uncompleted = listOf(storePurchase())
         launched(h)
         assertEquals(1, h.backend.purchaseCalls.size)
-        assertEquals(1, h.storeClient.finished.size)
+        assertEquals(1, h.storeClient.completed.size)
     }
 
     @Test fun restoreAppliesTheCustomer() = runTest {

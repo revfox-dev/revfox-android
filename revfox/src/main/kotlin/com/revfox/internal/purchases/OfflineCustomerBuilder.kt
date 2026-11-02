@@ -6,7 +6,7 @@ import com.revfox.RevFoxOwnershipKind
 import com.revfox.RevFoxPurchaseStatus
 import com.revfox.RevFoxTransaction
 import com.revfox.internal.billing.StorePurchase
-import com.revfox.internal.storage.BenefitMapStore
+import com.revfox.internal.storage.BenefitMap
 import java.util.Date
 
 /** Matches the value the backend reports for Play purchases. */
@@ -21,12 +21,12 @@ internal const val PLAY_STORE_DISPLAY = "PLAY_STORE"
  * the alternative is telling someone who just paid that nothing happened.
  *
  * Only two things are genuinely known locally: which purchases Play counts as
- * owned, and what each product unlocks (from [BenefitMapStore]). Everything
+ * owned, and what each product unlocks (from [BenefitMap]). Everything
  * else — expiry, renewal intent, grace periods, billing problems — is server
  * knowledge, so it is carried over from the last synced snapshot rather than
  * guessed at.
  */
-internal class OfflineCustomerBuilder(private val benefitMap: BenefitMapStore) {
+internal class OfflineCustomerBuilder(private val benefitMap: BenefitMap) {
 
     fun build(
         customerId: String,

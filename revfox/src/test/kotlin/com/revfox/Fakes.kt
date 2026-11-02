@@ -88,19 +88,19 @@ internal class FakeBackend : BackendClient {
 internal class FakeStoreClient : StoreClient {
     override val updates = MutableSharedFlow<List<StorePurchase>>(extraBufferCapacity = 16)
 
-    var unfinished = listOf<StorePurchase>()
+    var uncompleted = listOf<StorePurchase>()
     var owned = listOf<StorePurchase>()
     var products = listOf<StoreProductDetails>()
     var launchResult: StorePurchaseFlowResult = StorePurchaseFlowResult.Cancelled
 
-    val finished = mutableListOf<Pair<String, Boolean>>()
+    val completed = mutableListOf<Pair<String, Boolean>>()
     val launches = mutableListOf<Triple<String, String?, String?>>()
 
-    override suspend fun unfinished(): List<StorePurchase> = unfinished
+    override suspend fun uncompleted(): List<StorePurchase> = uncompleted
     override suspend fun ownedPurchases(): List<StorePurchase> = owned
 
-    override suspend fun finish(purchase: StorePurchase, consume: Boolean) {
-        finished += purchase.purchaseToken to consume
+    override suspend fun complete(purchase: StorePurchase, consume: Boolean) {
+        completed += purchase.purchaseToken to consume
     }
 
     override suspend fun productDetails(productIds: List<String>): List<StoreProductDetails> =
