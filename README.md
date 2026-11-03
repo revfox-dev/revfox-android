@@ -30,7 +30,7 @@ From Maven Central:
 ```kotlin
 // build.gradle.kts
 dependencies {
-    implementation("dev.revfox:revfox-android:0.2.0")
+    implementation("dev.revfox:revfox-android:0.1.0")
 }
 ```
 
@@ -46,7 +46,7 @@ dependencyResolutionManagement {
 
 // build.gradle.kts
 dependencies {
-    implementation("com.github.revfox-dev:revfox-android:0.2.0")
+    implementation("com.github.revfox-dev:revfox-android:0.1.0")
 }
 ```
 
