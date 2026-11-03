@@ -12,7 +12,7 @@ composeBom = "2026.06.01"
 mavenPublish = "0.37.0"
 
 [libraries]
-billing = { module = "com.android.billingclient:billing", version.ref = "billing" }
+billing = { module = "com.android.billingclient:billing-ktx", version.ref = "billing" }
 coroutines-android = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-android", version.ref = "coroutines" }
 coroutines-test = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-test", version.ref = "coroutines" }
 serialization-json = { module = "org.jetbrains.kotlinx:kotlinx-serialization-json", version.ref = "serialization" }

@@ -8,11 +8,11 @@ import org.junit.Test
 
 class ConfigurationTest {
 
-    private fun expect(code: String, configuration: RevFoxConfiguration) {
+    private fun expect(code: RevFoxErrorCode, configuration: RevFoxConfiguration) {
         try {
             configuration.validate()
             fail("expected $code")
-        } catch (e: RevFoxError) {
+        } catch (e: RevFoxException) {
             assertEquals(code, e.code)
         }
     }
@@ -20,11 +20,11 @@ class ConfigurationTest {
     @Test fun validation() {
         configuration().validate()
         configuration().copy(baseUrl = "http://10.0.2.2:8080", allowInsecure = true).validate()
-        expect("invalid_api_key", configuration().copy(apiKey = " "))
-        expect("insecure_url", configuration().copy(baseUrl = "http://revfox.example.com"))
-        expect("invalid_base_url", configuration().copy(baseUrl = "ftp://revfox.example.com"))
-        expect("invalid_base_url", configuration().copy(baseUrl = "revfox.example.com"))
-        expect("invalid_customer_id", configuration().copy(customerId = "  "))
+        expect(RevFoxErrorCode.INVALID_API_KEY, configuration().copy(apiKey = " "))
+        expect(RevFoxErrorCode.INSECURE_URL, configuration().copy(baseUrl = "http://revfox.example.com"))
+        expect(RevFoxErrorCode.INVALID_BASE_URL, configuration().copy(baseUrl = "ftp://revfox.example.com"))
+        expect(RevFoxErrorCode.INVALID_BASE_URL, configuration().copy(baseUrl = "revfox.example.com"))
+        expect(RevFoxErrorCode.INVALID_CUSTOMER_ID, configuration().copy(customerId = "  "))
     }
 }
 

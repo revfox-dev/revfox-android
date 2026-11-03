@@ -18,13 +18,7 @@ import kotlinx.serialization.builtins.serializer
  * still works before the first source ships — it just cannot describe a
  * product the customer has never successfully bought.
  */
-internal interface BenefitMapStore {
-    fun benefits(productId: String): List<String>
-    fun merge(benefitsByProduct: Map<String, List<String>>)
-    fun clear()
-}
-
-internal class PreferencesBenefitMapStore(private val store: KeyValueStore) : BenefitMapStore {
+internal class BenefitMap(private val store: KeyValueStore) {
     private val lock = Any()
     private var benefitsByProduct: Map<String, List<String>> = load()
 
@@ -34,7 +28,7 @@ internal class PreferencesBenefitMapStore(private val store: KeyValueStore) : Be
      * of its base plans — they almost always unlock the same thing, and
      * claiming nothing is the worse answer.
      */
-    override fun benefits(productId: String): List<String> = synchronized(lock) {
+    fun benefits(productId: String): List<String> = synchronized(lock) {
         benefitsByProduct[productId]?.let { return it }
         if (':' in productId) return emptyList()
         benefitsByProduct.entries
@@ -43,7 +37,7 @@ internal class PreferencesBenefitMapStore(private val store: KeyValueStore) : Be
             .orEmpty()
     }
 
-    override fun merge(benefitsByProduct: Map<String, List<String>>) {
+    fun merge(benefitsByProduct: Map<String, List<String>>) {
         if (benefitsByProduct.isEmpty()) return
         synchronized(lock) {
             val merged = this.benefitsByProduct.toMutableMap()
@@ -60,7 +54,7 @@ internal class PreferencesBenefitMapStore(private val store: KeyValueStore) : Be
         }
     }
 
-    override fun clear() = synchronized(lock) {
+    fun clear() = synchronized(lock) {
         benefitsByProduct = emptyMap()
         store.delete(StorageKeys.BENEFITS_BY_PRODUCT)
     }

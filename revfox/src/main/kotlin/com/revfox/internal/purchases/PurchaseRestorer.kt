@@ -1,13 +1,13 @@
 package com.revfox.internal.purchases
 
 import com.revfox.RevFoxCustomer
-import com.revfox.RevFoxError
+import com.revfox.RevFoxException
 import com.revfox.internal.billing.StoreClient
 import com.revfox.internal.billing.StorePurchase
 import com.revfox.internal.log
 import com.revfox.internal.networking.BackendClient
 import com.revfox.internal.networking.toPublic
-import com.revfox.internal.storage.TransactionLedger
+import com.revfox.internal.storage.PurchaseLedger
 
 /**
  * Answers "I already paid for this" by asking Play what the customer owns and
@@ -20,15 +20,14 @@ import com.revfox.internal.storage.TransactionLedger
  */
 internal class PurchaseRestorer(
     private val store: StoreClient,
-    private val linker: TransactionLinker,
+    private val linker: PurchaseLinker,
     private val backendClient: BackendClient,
-    private val ledger: TransactionLedger,
-    private val context: () -> PurchaseContext?,
+    private val ledger: PurchaseLedger,
+    private val context: () -> PurchaseContext,
 ) {
 
     suspend fun restore(): RevFoxCustomer {
         val context = context()
-            ?: throw RevFoxError("not_initialized", "Call RevFox.shared.initialize first.")
 
         val result = link(store.ownedPurchases(), context)
         val failure = result.lastFailure
@@ -64,21 +63,21 @@ internal class PurchaseRestorer(
         val isComplete: Boolean,
     )
 
-    private class LinkResult(val linked: Int, val lastFailure: RevFoxError?, val hasDeferred: Boolean)
+    private class LinkResult(val linked: Int, val lastFailure: RevFoxException?, val hasDeferred: Boolean)
 
     private suspend fun link(purchases: List<StorePurchase>, context: PurchaseContext): LinkResult {
         var linked = 0
-        var lastFailure: RevFoxError? = null
+        var lastFailure: RevFoxException? = null
         var hasDeferred = false
 
         for (purchase in purchases) {
             when (val outcome = linker.link(purchase, context.customerId, context.isAnonymous)) {
-                TransactionLinker.Outcome.Linked -> linked++
-                is TransactionLinker.Outcome.Rejected -> {
+                PurchaseLinker.Outcome.Linked -> linked++
+                is PurchaseLinker.Outcome.Rejected -> {
                     lastFailure = outcome.error
                     log.error { "could not link purchase ${purchase.describe()}: ${outcome.error.code} ${outcome.error.message}" }
                 }
-                is TransactionLinker.Outcome.Deferred -> {
+                is PurchaseLinker.Outcome.Deferred -> {
                     lastFailure = outcome.error
                     hasDeferred = true
                     log.error { "could not link purchase ${purchase.describe()}: ${outcome.error.code} ${outcome.error.message}" }

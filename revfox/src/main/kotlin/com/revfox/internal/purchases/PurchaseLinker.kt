@@ -1,6 +1,6 @@
 package com.revfox.internal.purchases
 
-import com.revfox.RevFoxError
+import com.revfox.RevFoxException
 import com.revfox.internal.billing.StorePurchase
 import com.revfox.internal.networking.BackendClient
 import com.revfox.internal.networking.TransferRejection
@@ -17,9 +17,9 @@ import kotlinx.coroutines.CancellationException
  * the purchase there is nothing to move, so the purchase is reported as new
  * instead.
  */
-internal class TransactionLinker(
+internal class PurchaseLinker(
     private val backendClient: BackendClient,
-    private val submitter: TransactionSubmitter,
+    private val submitter: PurchaseSubmitter,
 ) {
 
     sealed interface Outcome {
@@ -27,17 +27,17 @@ internal class TransactionLinker(
         data object Linked : Outcome
 
         /** The backend refused it and will keep refusing it. */
-        data class Rejected(val error: RevFoxError) : Outcome
+        data class Rejected(val error: RevFoxException) : Outcome
 
         /** The backend could not be reached or did not answer. */
-        data class Deferred(val error: RevFoxError) : Outcome
+        data class Deferred(val error: RevFoxException) : Outcome
     }
 
     suspend fun link(purchase: StorePurchase, customerId: String, isAnonymous: Boolean): Outcome {
         return try {
             backendClient.sendTransferEvent(customerId, purchase.purchaseToken, purchase.playProductId)
             Outcome.Linked
-        } catch (e: RevFoxError) {
+        } catch (e: RevFoxException) {
             when (e.transferRejection) {
                 TransferRejection.ALREADY_OWNED -> Outcome.Linked
                 TransferRejection.TRANSACTION_NOT_FOUND -> report(purchase, customerId, isAnonymous)
@@ -55,10 +55,10 @@ internal class TransactionLinker(
             purchase,
             customerId = customerId,
             isAnonymous = isAnonymous,
-            // Never finishes, in either mode — linking does not own any
+            // Never completes, in either mode — linking does not own any
             // purchase's lifecycle, so the caller's mode must not reach this
             // call.
-            finishesTransactions = false,
+            completesPurchases = false,
             // The backend has just answered that this purchase does not exist,
             // which outranks a local ledger claiming it was synced. The ledger
             // is wiped on an api key change but not on a base url one, so
@@ -68,12 +68,12 @@ internal class TransactionLinker(
             ignoringLedger = true,
         )
         return when (outcome) {
-            is TransactionSubmitter.Outcome.Recorded,
-            is TransactionSubmitter.Outcome.Unconfirmed,
-            TransactionSubmitter.Outcome.AlreadyRecorded,
+            is PurchaseSubmitter.Outcome.Recorded,
+            is PurchaseSubmitter.Outcome.Unconfirmed,
+            PurchaseSubmitter.Outcome.AlreadyRecorded,
             -> Outcome.Linked
-            is TransactionSubmitter.Outcome.Rejected -> Outcome.Rejected(outcome.error)
-            is TransactionSubmitter.Outcome.Deferred -> Outcome.Deferred(outcome.error)
+            is PurchaseSubmitter.Outcome.Rejected -> Outcome.Rejected(outcome.error)
+            is PurchaseSubmitter.Outcome.Deferred -> Outcome.Deferred(outcome.error)
         }
     }
 }

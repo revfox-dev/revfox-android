@@ -2,12 +2,10 @@ package com.revfox.internal.purchases
 
 import com.revfox.RevFoxCustomer
 import com.revfox.RevFoxEnvironment
-import com.revfox.RevFoxOwnershipKind
-import com.revfox.RevFoxPurchaseStatus
-import com.revfox.RevFoxTransaction
+import com.revfox.RevFoxOwnedPurchase
+import com.revfox.RevFoxPurchase
 import com.revfox.internal.billing.StorePurchase
-import com.revfox.internal.storage.BenefitMapStore
-import java.util.Date
+import com.revfox.internal.storage.BenefitMap
 
 /** Matches the value the backend reports for Play purchases. */
 internal const val PLAY_STORE_DISPLAY = "PLAY_STORE"
@@ -21,12 +19,12 @@ internal const val PLAY_STORE_DISPLAY = "PLAY_STORE"
  * the alternative is telling someone who just paid that nothing happened.
  *
  * Only two things are genuinely known locally: which purchases Play counts as
- * owned, and what each product unlocks (from [BenefitMapStore]). Everything
+ * owned, and what each product unlocks (from [BenefitMap]). Everything
  * else — expiry, renewal intent, grace periods, billing problems — is server
  * knowledge, so it is carried over from the last synced snapshot rather than
  * guessed at.
  */
-internal class OfflineCustomerBuilder(private val benefitMap: BenefitMapStore) {
+internal class OfflineCustomerBuilder(private val benefitMap: BenefitMap) {
 
     fun build(
         customerId: String,
@@ -36,7 +34,7 @@ internal class OfflineCustomerBuilder(private val benefitMap: BenefitMapStore) {
         owned: List<StorePurchase>,
         including: StorePurchase? = null,
     ): RevFoxCustomer {
-        val byProductId = linkedMapOf<String, RevFoxPurchaseStatus>()
+        val byProductId = linkedMapOf<String, RevFoxOwnedPurchase>()
         cached?.purchases.orEmpty().forEach { byProductId[it.productId] = it }
 
         val local = owned.toMutableList()
@@ -51,7 +49,7 @@ internal class OfflineCustomerBuilder(private val benefitMap: BenefitMapStore) {
             byProductId[key] = status(purchase, key, byProductId[key], environment)
         }
 
-        val purchases = byProductId.values.sortedBy { it.purchasedAt }
+        val purchases = byProductId.values.sortedBy { it.purchasedAtMillis }
         val benefits = purchases.filter { it.isActive }.flatMap { it.benefits }.toSortedSet().toList()
 
         return RevFoxCustomer(
@@ -75,9 +73,9 @@ internal class OfflineCustomerBuilder(private val benefitMap: BenefitMapStore) {
     private fun status(
         purchase: StorePurchase,
         productId: String,
-        previous: RevFoxPurchaseStatus?,
+        previous: RevFoxOwnedPurchase?,
         environment: RevFoxEnvironment,
-    ): RevFoxPurchaseStatus {
+    ): RevFoxOwnedPurchase {
         var benefits = benefitMap.benefits(productId)
         if (benefits.isEmpty()) {
             // Nothing learned about this product yet. A previously synced
@@ -85,7 +83,7 @@ internal class OfflineCustomerBuilder(private val benefitMap: BenefitMapStore) {
             benefits = previous?.benefits.orEmpty()
         }
 
-        return RevFoxPurchaseStatus(
+        return RevFoxOwnedPurchase(
             id = purchase.transactionIds().first(),
             productId = productId,
             store = PLAY_STORE_DISPLAY,
@@ -97,12 +95,11 @@ internal class OfflineCustomerBuilder(private val benefitMap: BenefitMapStore) {
             // servers, not from the purchase in hand.
             willRenew = previous?.willRenew ?: purchase.isAutoRenewing,
             inGracePeriod = previous?.inGracePeriod ?: false,
-            ownership = RevFoxOwnershipKind.PURCHASED,
-            purchasedAt = Date(purchase.purchaseTime),
-            renewedAt = previous?.renewedAt,
-            expiresAt = previous?.expiresAt,
-            unsubscribedAt = previous?.unsubscribedAt,
-            billingIssueDetectedAt = previous?.billingIssueDetectedAt,
+            purchasedAtMillis = purchase.purchaseTime,
+            renewedAtMillis = previous?.renewedAtMillis,
+            expiresAtMillis = previous?.expiresAtMillis,
+            unsubscribedAtMillis = previous?.unsubscribedAtMillis,
+            billingIssueDetectedAtMillis = previous?.billingIssueDetectedAtMillis,
         )
     }
 }
@@ -115,15 +112,15 @@ internal class OfflineCustomerBuilder(private val benefitMap: BenefitMapStore) {
  * earned after commission and tax, which lifecycle event it represents, where
  * in a renewal chain it sits. They arrive on the next successful sync.
  */
-internal fun StorePurchase.toLocalTransaction(
+internal fun StorePurchase.toLocalPurchase(
     customerId: String,
     environment: RevFoxEnvironment,
     benefits: List<String>,
-): RevFoxTransaction {
+): RevFoxPurchase {
     val id = orderId ?: shortHash(purchaseToken)
-    return RevFoxTransaction(
+    return RevFoxPurchase(
         id = id,
-        originalTransactionId = id.substringBeforeLast(".."),
+        originalPurchaseId = id.substringBeforeLast(".."),
         customerId = customerId,
         ownerId = customerId,
         accountId = obfuscatedAccountId,
@@ -132,8 +129,8 @@ internal fun StorePurchase.toLocalTransaction(
         productId = productId,
         productDisplayName = null,
         country = null,
-        purchasedAt = Date(purchaseTime),
-        expiresAt = null,
+        purchasedAtMillis = purchaseTime,
+        expiresAtMillis = null,
         price = null,
         priceInPurchasedCurrency = null,
         amountPaid = null,

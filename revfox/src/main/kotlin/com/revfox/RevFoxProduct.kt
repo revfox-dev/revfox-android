@@ -3,74 +3,110 @@ package com.revfox
 import java.math.BigDecimal
 
 /**
- * Something the store can sell right now, with prices as Google Play reports
- * them.
- *
- * A Play subscription is sold through its base plans, so each base plan is its
- * own product here, with an id of the form `productId:basePlanId` — the same
- * form the backend reports purchases under. One-time products keep their plain
- * Play product id.
+ * A Google Play product the store can sell right now, with prices as Play
+ * reports them.
  */
-public data class RevFoxProduct(
-    val id: String,
-    val kind: RevFoxProductKind,
-    val title: String,
-    val description: String,
-    val price: BigDecimal,
-    val displayPrice: String,
-    val currencyCode: String?,
-    val currencySymbol: String?,
-    val subscriptionPeriod: RevFoxSubscriptionPeriod?,
-    /** The Play subscription the base plan belongs to. */
-    val subscriptionGroupId: String?,
-    val isFamilyShareable: Boolean,
-    /** The offer [RevFox.purchase] applies when you do not name one. */
-    val introductoryOffer: RevFoxOffer?,
-    val promotionalOffers: List<RevFoxOffer>,
+public sealed interface RevFoxProduct {
+    /** The Play product id. */
+    public val id: String
+    public val title: String
+    public val description: String
+
     /**
      * The RevFox package this product was fetched through with
      * [RevFox.fetchPackage], or `null` for a product fetched on its own.
-     * Buying the product reports it as the package the customer was shown.
      */
-    val packageId: String? = null,
-)
+    public val packageId: String?
 
-public enum class RevFoxProductKind {
-    CONSUMABLE,
-    NON_CONSUMABLE,
-    AUTO_RENEWABLE_SUBSCRIPTION,
-    NON_RENEWABLE_SUBSCRIPTION,
+    /** A one-time (in-app) product. */
+    public data class OneTime(
+        override val id: String,
+        override val title: String,
+        override val description: String,
+        val price: RevFoxPrice,
+        /** Listed in [RevFoxConfiguration.consumableProductIds], so a purchase is consumed. */
+        val isConsumable: Boolean,
+        override val packageId: String?,
+    ) : RevFoxProduct
+
+    /** A subscription, sold through its base plans. */
+    public data class Subscription(
+        override val id: String,
+        override val title: String,
+        override val description: String,
+        val basePlans: List<RevFoxBasePlan>,
+        override val packageId: String?,
+    ) : RevFoxProduct
+}
+
+/** A base plan of a Play subscription: its own price and billing period. */
+public data class RevFoxBasePlan(
+    /** The Play product id of the subscription. */
+    val productId: String,
+    /** The Play base plan id. */
+    val id: String,
+    val price: RevFoxPrice,
+    val billingPeriod: RevFoxPeriod,
+    /** A prepaid plan does not renew; the customer tops it up by buying again. */
+    val isPrepaid: Boolean,
+    /**
+     * The offers the customer is eligible for, in Play's order. With no offer
+     * named, [RevFox.purchase] applies the first eligible offer Play currently
+     * lists for the base plan, which can differ from this list if it was
+     * fetched a while ago.
+     */
+    val offers: List<RevFoxOffer>,
+    /** As [RevFoxProduct.packageId]; buying the plan reports this package. */
+    val packageId: String?,
+) {
+    /** `productId:basePlanId`, the id the backend reports purchases of this plan under. */
+    public val storeId: String get() = "$productId:$id"
 }
 
 /**
- * A Play subscription offer, described by its first, discounted phase. The
- * phase after it is always the base plan's own price.
+ * A Play subscription offer on a base plan. Offers tagged `revfox-ignore` are
+ * never listed.
  */
 public data class RevFoxOffer(
     /** The Play offer id. */
-    val id: String?,
-    val kind: RevFoxOfferKind,
-    val paymentMode: RevFoxOfferPaymentMode,
-    val price: BigDecimal,
-    val displayPrice: String,
-    val period: RevFoxSubscriptionPeriod,
-    val periodCount: Int,
+    val id: String,
+    /** The offer's tags, as set in Play Console. */
+    val tags: List<String>,
+    /** Every pricing phase, in Play's order; the last is the base plan's own price. */
+    val phases: List<RevFoxPricingPhase>,
 )
 
-public enum class RevFoxOfferKind {
-    INTRODUCTORY,
-    PROMOTIONAL,
+public data class RevFoxPricingPhase(
+    val price: RevFoxPrice,
+    val billingPeriod: RevFoxPeriod,
+    /** How many billing periods the phase lasts; `0` when it recurs indefinitely. */
+    val cycleCount: Int,
+    val recurrence: RevFoxRecurrence,
+)
+
+/** Mirrors Play's `RecurrenceMode`. */
+public enum class RevFoxRecurrence {
+    /** Repeats until the subscription is cancelled. */
+    INFINITE,
+
+    /** Repeats for [RevFoxPricingPhase.cycleCount] billing periods. */
+    FINITE,
+
+    /** Charged once. */
+    NONE,
 }
 
-public enum class RevFoxOfferPaymentMode {
-    PAY_AS_YOU_GO,
-    PAY_UP_FRONT,
-    FREE_TRIAL,
-}
+public data class RevFoxPrice(
+    val amount: BigDecimal,
+    /** Formatted by Play for the customer's locale, such as `$9.99`. */
+    val formatted: String,
+    /** ISO 4217. */
+    val currencyCode: String,
+)
 
-public data class RevFoxSubscriptionPeriod(
+public data class RevFoxPeriod(
     val unit: RevFoxPeriodUnit,
-    val value: Int,
+    val count: Int,
 )
 
 public enum class RevFoxPeriodUnit {
@@ -82,7 +118,8 @@ public enum class RevFoxPeriodUnit {
 
 public data class RevFoxPackage(
     val id: String,
-    val displayName: String? = null,
+    val displayName: String?,
+    /** A subscription lists only the base plans the package names. */
     val products: List<RevFoxProduct>,
     val metadata: Map<String, String> = emptyMap(),
 )

@@ -1,8 +1,8 @@
 package com.revfox.internal.purchases
 
 import com.revfox.RevFoxCustomer
-import com.revfox.RevFoxError
-import com.revfox.RevFoxTransaction
+import com.revfox.RevFoxException
+import com.revfox.RevFoxPurchase
 import com.revfox.internal.billing.StoreClient
 import com.revfox.internal.billing.StorePurchase
 import com.revfox.internal.log
@@ -13,8 +13,8 @@ import com.revfox.internal.networking.isPermanentRejection
 import com.revfox.internal.networking.networkFailure
 import com.revfox.internal.networking.toPublic
 import com.revfox.internal.sha256
-import com.revfox.internal.storage.BenefitMapStore
-import com.revfox.internal.storage.TransactionLedger
+import com.revfox.internal.storage.BenefitMap
+import com.revfox.internal.storage.PurchaseLedger
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -23,34 +23,36 @@ import kotlinx.coroutines.sync.withLock
  * Posts store purchases to the backend and decides, from the answer, whether
  * Play may be told the purchase is done with.
  *
- * Finishing is the irreversible step. Once a purchase is acknowledged Play
- * stops reporting it as unfinished, so anything the backend has not durably
+ * Completing is the irreversible step. Once a purchase is acknowledged Play
+ * stops reporting it as uncompleted, so anything the backend has not durably
  * recorded by then is lost for good. Every branch below exists to keep that
  * from happening while still guaranteeing a purchase cannot replay forever.
  */
-internal class TransactionSubmitter(
+internal class PurchaseSubmitter(
     private val backendClient: BackendClient,
-    private val ledger: TransactionLedger,
-    private val benefitMap: BenefitMapStore,
+    private val ledger: PurchaseLedger,
+    private val benefitMap: BenefitMap,
     private val store: StoreClient,
     private val consumableProductIds: Set<String>,
+    /** Returns once every ledger write made so far is on disk. */
+    private val awaitDiskWrites: suspend () -> Unit,
 ) {
 
     sealed interface Outcome {
         /** Backend accepted and echoed the purchase back. */
-        data class Recorded(val transaction: RevFoxTransaction, val customer: RevFoxCustomer) : Outcome
+        data class Recorded(val purchase: RevFoxPurchase, val customer: RevFoxCustomer) : Outcome
 
         /**
          * Backend accepted but did not confirm this specific purchase, so it
-         * stays unfinished and will be offered again next launch.
+         * stays uncompleted and will be offered again next launch.
          */
         data class Unconfirmed(val customer: RevFoxCustomer) : Outcome
 
-        /** Backend refused the payload. Finished, because retrying cannot help. */
-        data class Rejected(val error: RevFoxError) : Outcome
+        /** Backend refused the payload. Completed, because retrying cannot help. */
+        data class Rejected(val error: RevFoxException) : Outcome
 
-        /** Backend could not be reached, or failed. Left unfinished on purpose. */
-        data class Deferred(val error: RevFoxError) : Outcome
+        /** Backend could not be reached, or failed. Left uncompleted on purpose. */
+        data class Deferred(val error: RevFoxException) : Outcome
 
         /** Already confirmed on an earlier run; nothing was sent. */
         data object AlreadyRecorded : Outcome
@@ -75,16 +77,31 @@ internal class TransactionSubmitter(
         purchase: StorePurchase,
         customerId: String,
         isAnonymous: Boolean,
-        finishesTransactions: Boolean,
+        completesPurchases: Boolean,
         ignoringLedger: Boolean = false,
         presentedPackageId: String? = null,
     ): Outcome = mutex.withLock {
+        val outcome = record(purchase, customerId, isAnonymous, completesPurchases, ignoringLedger, presentedPackageId)
+        // In observer mode the host completes the purchase as soon as this
+        // returns, so the ledger entry has to be on disk by then too.
+        awaitDiskWrites()
+        outcome
+    }
+
+    private suspend fun record(
+        purchase: StorePurchase,
+        customerId: String,
+        isAnonymous: Boolean,
+        completesPurchases: Boolean,
+        ignoringLedger: Boolean,
+        presentedPackageId: String?,
+    ): Outcome {
         val entry = ledger.entry(purchase.purchaseToken)
         if (!ignoringLedger && entry != null && entry.isSynced && entry.customerId == customerId) {
             // Play keeps offering purchases we already reported when a previous
             // run confirmed them but could not acknowledge them.
-            finishIfAllowed(purchase, finishesTransactions)
-            return@withLock Outcome.AlreadyRecorded
+            completeIfAllowed(purchase, completesPurchases)
+            return Outcome.AlreadyRecorded
         }
 
         // A retry on a later launch, or a pending purchase that went through,
@@ -99,12 +116,12 @@ internal class TransactionSubmitter(
                 productId = purchase.playProductId,
                 presentedPackageId = packageId,
             )
-        } catch (e: RevFoxError) {
-            return@withLock handleFailure(e, purchase, finishesTransactions)
+        } catch (e: RevFoxException) {
+            return handleFailure(e, purchase, completesPurchases)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            return@withLock Outcome.Deferred(networkFailure(e))
+            return Outcome.Deferred(networkFailure(e))
         }
 
         learnBenefits(response)
@@ -113,25 +130,25 @@ internal class TransactionSubmitter(
 
         if (!confirms(response, purchase)) {
             // A success that does not mention the purchase we just sent is not
-            // evidence it was stored. Leaving it unfinished costs one
-            // redelivery; finishing it could cost the customer their purchase.
+            // evidence it was stored. Leaving it uncompleted costs one
+            // redelivery; completing it could cost the customer their purchase.
             log.error {
                 "backend accepted purchase ${purchase.describe()} but echoed " +
-                    "${response.transaction.id} — leaving it unfinished"
+                    "${response.transaction.id} — leaving it uncompleted"
             }
-            return@withLock Outcome.Unconfirmed(customer)
+            return Outcome.Unconfirmed(customer)
         }
 
         ledger.markSynced(purchase.purchaseToken)
-        finishIfAllowed(purchase, finishesTransactions)
+        completeIfAllowed(purchase, completesPurchases)
 
-        Outcome.Recorded(response.transaction.toPublic(purchase.purchaseToken), customer)
+        return Outcome.Recorded(response.transaction.toPublic(purchase.purchaseToken), customer)
     }
 
     private suspend fun handleFailure(
-        error: RevFoxError,
+        error: RevFoxException,
         purchase: StorePurchase,
-        finishesTransactions: Boolean,
+        completesPurchases: Boolean,
     ): Outcome {
         if (!error.isPermanentRejection) {
             // 5xx, timeout, airplane mode, or a 4xx that did not identify
@@ -148,10 +165,10 @@ internal class TransactionSubmitter(
         // every launch forever helps nobody, so let Play close it out.
         log.error {
             "backend rejected purchase ${purchase.describe()} (${error.code}: ${error.message}); " +
-                "finishing so it stops replaying"
+                "completing so it stops replaying"
         }
         ledger.forget(purchase.purchaseToken)
-        finishIfAllowed(purchase, finishesTransactions)
+        completeIfAllowed(purchase, completesPurchases)
         return Outcome.Rejected(error)
     }
 
@@ -168,11 +185,15 @@ internal class TransactionSubmitter(
         benefitMap.merge(learned)
     }
 
-    private suspend fun finishIfAllowed(purchase: StorePurchase, finishesTransactions: Boolean) {
-        // Observer mode: the host app owns finishing. Finishing here could cut
+    private suspend fun completeIfAllowed(purchase: StorePurchase, completesPurchases: Boolean) {
+        // Observer mode: the host app owns completing. Completing here could cut
         // short a grant their own server has not delivered yet.
-        if (!finishesTransactions) return
-        store.finish(purchase, consume = purchase.playProductId in consumableProductIds)
+        if (!completesPurchases) return
+        // After this Play stops redelivering the purchase, and the ledger entry
+        // is what still says whose it is. It must not be lost to a process
+        // that dies before its write reaches disk.
+        awaitDiskWrites()
+        store.complete(purchase, consume = purchase.playProductId in consumableProductIds)
     }
 
     companion object {

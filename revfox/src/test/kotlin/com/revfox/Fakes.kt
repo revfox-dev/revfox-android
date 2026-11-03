@@ -10,21 +10,33 @@ import com.revfox.internal.billing.StorePurchase
 import com.revfox.internal.billing.StorePurchaseFlowResult
 import com.revfox.internal.networking.BackendClient
 import com.revfox.internal.networking.CustomerResponse
-import com.revfox.internal.networking.HTTP_STATUS_KEY
 import com.revfox.internal.networking.PackagesResponse
 import com.revfox.internal.networking.PurchaseResponse
 import com.revfox.internal.networking.PurchaseStatusResponse
 import com.revfox.internal.networking.TransactionResponse
 import com.revfox.internal.networking.TransferResponse
 import com.revfox.internal.storage.KeyValueStore
+import com.revfox.internal.storage.StorageKeys
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestCoroutineScheduler
 
 internal class InMemoryStore : KeyValueStore {
     val values = mutableMapOf<String, String>()
+    var writeCount: Int = 0
     override fun read(key: String): String? = synchronized(values) { values[key] }
-    override fun write(key: String, value: String) = synchronized(values) { values[key] = value }
-    override fun delete(key: String) = synchronized(values) { values.remove(key); Unit }
+    override fun write(key: String, value: String) = synchronized(values) {
+        writeCount++
+        values[key] = value
+    }
+    override fun delete(key: String) = synchronized(values) {
+        writeCount++
+        values.remove(key)
+        Unit
+    }
 }
 
 internal class FakeBackend : BackendClient {
@@ -40,8 +52,12 @@ internal class FakeBackend : BackendClient {
     /** The package each purchase call reported, in order. */
     val purchasePackageIds = mutableListOf<String?>()
     val transferCalls = mutableListOf<Pair<String, String>>()
+    var diskSnapshot: () -> Map<String, String> = { emptyMap() }
+    val diskAtTransfer = mutableListOf<Map<String, String>>()
     val packagesCalls = mutableListOf<List<String>>()
 
+    /** Virtual time each customer call takes, so concurrent calls can overlap. */
+    var customerDelayMs = 0L
     var customerHandler: (CustomerCall) -> CustomerResponse = { customerResponse(it.customerId) }
     var purchaseHandler: (customerId: String, token: String) -> PurchaseResponse = { customerId, token ->
         purchaseResponse(customerId, transactionId = "GPA.$token")
@@ -51,8 +67,6 @@ internal class FakeBackend : BackendClient {
     }
     var packagesHandler: (List<String>) -> PackagesResponse = { PackagesResponse(success = true) }
 
-    override fun initialize(configuration: RevFoxConfiguration) = Unit
-
     override suspend fun sendCustomerEvent(
         customerId: String,
         environment: RevFoxEnvironment,
@@ -60,11 +74,13 @@ internal class FakeBackend : BackendClient {
     ): CustomerResponse {
         val call = CustomerCall(customerId, environment, attributes)
         customerCalls += call
+        if (customerDelayMs > 0) delay(customerDelayMs)
         return customerHandler(call)
     }
 
     override suspend fun sendTransferEvent(customerId: String, purchaseToken: String, productId: String?): TransferResponse {
         transferCalls += customerId to purchaseToken
+        diskAtTransfer += diskSnapshot()
         transferProductIds += productId
         return transferHandler(customerId, purchaseToken)
     }
@@ -90,19 +106,24 @@ internal class FakeBackend : BackendClient {
 internal class FakeStoreClient : StoreClient {
     override val updates = MutableSharedFlow<List<StorePurchase>>(extraBufferCapacity = 16)
 
-    var unfinished = listOf<StorePurchase>()
+    var uncompleted = listOf<StorePurchase>()
     var owned = listOf<StorePurchase>()
     var products = listOf<StoreProductDetails>()
     var launchResult: StorePurchaseFlowResult = StorePurchaseFlowResult.Cancelled
 
-    val finished = mutableListOf<Pair<String, Boolean>>()
+    val completed = mutableListOf<Pair<String, Boolean>>()
+    var ledgerSnapshot: () -> String? = { null }
+    val ledgerAtComplete = mutableListOf<String?>()
     val launches = mutableListOf<Triple<String, String?, String?>>()
+    var diskSnapshot: () -> Map<String, String> = { emptyMap() }
+    val diskAtLaunch = mutableListOf<Map<String, String>>()
 
-    override suspend fun unfinished(): List<StorePurchase> = unfinished
+    override suspend fun uncompleted(): List<StorePurchase> = uncompleted
     override suspend fun ownedPurchases(): List<StorePurchase> = owned
 
-    override suspend fun finish(purchase: StorePurchase, consume: Boolean) {
-        finished += purchase.purchaseToken to consume
+    override suspend fun complete(purchase: StorePurchase, consume: Boolean) {
+        ledgerAtComplete += ledgerSnapshot()
+        completed += purchase.purchaseToken to consume
     }
 
     override suspend fun productDetails(productIds: List<String>): List<StoreProductDetails> =
@@ -115,6 +136,7 @@ internal class FakeStoreClient : StoreClient {
         obfuscatedAccountId: String?,
     ): StorePurchaseFlowResult {
         launches += Triple(product.productId, offerToken, obfuscatedAccountId)
+        diskAtLaunch += diskSnapshot()
         return launchResult
     }
 
@@ -129,7 +151,7 @@ internal class FakeForeground : ForegroundSignal {
     fun enterForeground() = callback?.invoke()
 }
 
-/** Everything a test drives a `RevFox` through. */
+/** Everything a test drives `RevFox` through. */
 internal class Harness(
     val store: InMemoryStore = InMemoryStore(),
     val backend: FakeBackend = FakeBackend(),
@@ -149,18 +171,35 @@ internal class Harness(
         )
     }
 
-    fun revFox(scope: CoroutineScope) = RevFox(factory, scope)
+    init {
+        storeClient.ledgerSnapshot = { store.read(StorageKeys.TRANSACTION_LEDGER) }
+        val disk = { synchronized(store.values) { store.values.toMap() } }
+        storeClient.diskSnapshot = disk
+        backend.diskSnapshot = disk
+    }
+
+    /** Disk writes run on the test scheduler, so `runCurrent()` is what puts them on disk. */
+    fun reset(scope: CoroutineScope) =
+        RevFox.resetForTesting(factory, scope, StandardTestDispatcher(scope.coroutineContext[TestCoroutineScheduler]))
+
+    fun launch(scope: CoroutineScope, configuration: RevFoxConfiguration): RevFox {
+        reset(scope)
+        RevFox.initialize(testContext, configuration)
+        return RevFox
+    }
 }
+
+internal fun resetRevFox() = RevFox.resetForTesting(Harness().factory, CoroutineScope(Job()), StandardTestDispatcher())
 
 internal fun configuration(
     customerId: String? = null,
-    finisher: RevFoxTransactionFinisher = RevFoxTransactionFinisher.AUTOMATIC,
+    completedBy: PurchasesCompletedBy = PurchasesCompletedBy.REVFOX,
     consumables: Set<String> = emptySet(),
 ) = RevFoxConfiguration(
     apiKey = "test-key",
     baseUrl = "https://revfox.example.com",
     customerId = customerId,
-    transactionFinisher = finisher,
+    purchasesCompletedBy = completedBy,
     consumableProductIds = consumables,
 )
 
@@ -245,5 +284,5 @@ internal fun storePurchase(
     obfuscatedAccountId = accountId,
 )
 
-internal fun httpError(status: Int, message: String = "HTTP $status", code: String = "http_$status") =
-    RevFoxError(code, message, mapOf(HTTP_STATUS_KEY to status.toString()))
+internal fun httpError(status: Int, message: String = "HTTP $status", code: RevFoxErrorCode = RevFoxErrorCode.HTTP_ERROR) =
+    RevFoxException(code, message, httpStatus = status)

@@ -5,37 +5,12 @@ import com.revfox.internal.storage.StorageKeys
 import com.revfox.internal.storageJson
 import kotlinx.serialization.Serializable
 
-internal interface AttributeStore {
-    /** Records a value the app set. Takes effect on the next customer sync. */
-    fun set(value: String, key: String, customerId: String?)
-
-    /**
-     * Everything that differs from what the backend last accepted for
-     * [customerId], given what the SDK collected itself. [previousId] is the
-     * anonymous customer being merged in, whose app-set values carry over.
-     */
-    fun pending(collected: Map<String, String>, customerId: String, previousId: String?): Map<String, String>
-
-    /** The backend accepted [attributes] for [customerId]. */
-    fun markSynced(attributes: Map<String, String>, customerId: String)
-
-    /**
-     * The install is now running as [customerId]. App-set values that belong
-     * to anybody else are dropped, so they cannot follow a sign-out or a switch
-     * to another customer.
-     */
-    fun adopt(customerId: String, previousId: String?)
-
-    /** Forgets what the backend has been sent, so everything goes again. */
-    fun resetSync()
-}
-
 /**
  * The backend merges attributes into the customer on every event, so the SDK
  * only sends what changed. That needs two things to outlive the process: what
  * the app has set, and what the backend has already accepted.
  */
-internal class PreferencesAttributeStore(private val store: KeyValueStore) : AttributeStore {
+internal class AttributeStore(private val store: KeyValueStore) {
 
     @Serializable
     private data class State(
@@ -54,8 +29,10 @@ internal class PreferencesAttributeStore(private val store: KeyValueStore) : Att
     )
 
     private val lock = Any()
+    private var state: State = load()
 
-    override fun set(value: String, key: String, customerId: String?) = update { state ->
+    /** Records a value the app set. Takes effect on the next customer sync. */
+    fun set(value: String, key: String, customerId: String?) = update { state ->
         if (key in AttributeKey.DEVICE_SCOPED) {
             return@update state.copy(device = state.device + (key to value))
         }
@@ -66,33 +43,45 @@ internal class PreferencesAttributeStore(private val store: KeyValueStore) : Att
         )
     }
 
-    override fun pending(
+    /**
+     * Everything that differs from what the backend last accepted for
+     * [customerId], given what the SDK collected itself. [previousId] is the
+     * anonymous customer being merged in, whose app-set values carry over.
+     */
+    fun pending(
         collected: Map<String, String>,
         customerId: String,
         previousId: String?,
     ): Map<String, String> {
-        val state = synchronized(lock) { read() }
-        var desired = collected + state.device
-        if (owns(state, customerId, previousId)) {
-            desired = desired + state.customer
+        val current = synchronized(lock) { state }
+        var desired = collected + current.device
+        if (owns(current, customerId, previousId)) {
+            desired = desired + current.customer
         }
-        val synced = if (state.syncedCustomerId == customerId) state.synced else emptyMap()
+        val synced = if (current.syncedCustomerId == customerId) current.synced else emptyMap()
         return desired.filter { (key, value) -> synced[key] != value }
     }
 
-    override fun markSynced(attributes: Map<String, String>, customerId: String) = update { state ->
+    /** The backend accepted [attributes] for [customerId]. */
+    fun markSynced(attributes: Map<String, String>, customerId: String) = update { state ->
         val base = if (state.syncedCustomerId == customerId) state.synced else emptyMap()
         state.copy(syncedCustomerId = customerId, synced = base + attributes)
     }
 
-    override fun adopt(customerId: String, previousId: String?) = update { state ->
+    /**
+     * The install is now running as [customerId]. App-set values that belong
+     * to anybody else are dropped, so they cannot follow a sign-out or a switch
+     * to another customer.
+     */
+    fun adopt(customerId: String, previousId: String?) = update { state ->
         state.copy(
             customer = if (owns(state, customerId, previousId)) state.customer else emptyMap(),
             owner = customerId,
         )
     }
 
-    override fun resetSync() = update { it.copy(syncedCustomerId = null, synced = emptyMap()) }
+    /** Forgets what the backend has been sent, so everything goes again. */
+    fun resetSync() = update { it.copy(syncedCustomerId = null, synced = emptyMap()) }
 
     private fun owns(state: State, customerId: String, previousId: String?): Boolean {
         val owner = state.owner ?: return true
@@ -100,15 +89,12 @@ internal class PreferencesAttributeStore(private val store: KeyValueStore) : Att
     }
 
     private fun update(change: (State) -> State) = synchronized(lock) {
-        write(change(read()))
+        state = change(state)
+        store.write(StorageKeys.ATTRIBUTES, storageJson.encodeToString(State.serializer(), state))
     }
 
-    private fun read(): State {
+    private fun load(): State {
         val json = store.read(StorageKeys.ATTRIBUTES) ?: return State()
         return runCatching { storageJson.decodeFromString(State.serializer(), json) }.getOrDefault(State())
-    }
-
-    private fun write(state: State) {
-        store.write(StorageKeys.ATTRIBUTES, storageJson.encodeToString(State.serializer(), state))
     }
 }

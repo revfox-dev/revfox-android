@@ -137,7 +137,7 @@ internal data class PackagesResponse(
     /**
      * Which benefits each store product grants. Optional because the backend
      * does not send it yet — until it does, the benefit map is filled in from
-     * confirmed purchases alone. See `BenefitMapStore`.
+     * confirmed purchases alone. See `BenefitMap`.
      */
     @SerialName("benefits_by_product") val benefitsByProduct: Map<String, List<String>>? = null,
 )
