@@ -3,6 +3,7 @@ package com.revfox.internal.billing
 import android.app.Activity
 import com.android.billingclient.api.Purchase
 import com.revfox.RevFoxException
+import com.revfox.RevFoxReplacementMode
 import kotlinx.coroutines.flow.Flow
 
 /**
@@ -86,6 +87,20 @@ internal data class StorePricingPhase(
     }
 }
 
+internal data class StoreLaunchRequest(
+    val offerToken: String?,
+    val obfuscatedAccountId: String?,
+    val isPersonalizedPrice: Boolean = false,
+    val replacement: StoreReplacement? = null,
+)
+
+internal data class StoreReplacement(
+    /** The Play product id, without a base plan. */
+    val oldProductId: String,
+    val oldPurchaseToken: String,
+    val mode: RevFoxReplacementMode,
+)
+
 internal sealed interface StorePurchaseFlowResult {
     data class Purchased(val purchases: List<StorePurchase>) : StorePurchaseFlowResult
     data object Cancelled : StorePurchaseFlowResult
@@ -122,9 +137,14 @@ internal interface StoreClient {
     suspend fun launchPurchase(
         activity: Activity,
         product: StoreProductDetails,
-        offerToken: String?,
-        obfuscatedAccountId: String?,
+        request: StoreLaunchRequest,
     ): StorePurchaseFlowResult
+
+    /**
+     * Shows any message Play has for the customer, such as a declined payment.
+     * [onStatusUpdated] runs if the customer fixed a subscription from it.
+     */
+    fun showInAppMessages(activity: Activity, onStatusUpdated: () -> Unit)
 
     /** The Play country, ISO 3166-1 alpha-2. Bounded in time; `null` if slow. */
     suspend fun countryCode(): String?

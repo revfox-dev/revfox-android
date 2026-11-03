@@ -41,6 +41,27 @@ public enum class RevFoxErrorCode {
     PURCHASE_IN_PROGRESS,
     PURCHASE_PENDING,
     PURCHASE_UNAVAILABLE,
+
+    /** Google Play Billing is not available on this device or Google account. */
+    PURCHASE_NOT_ALLOWED,
+
+    /** The product is not sold to this customer, for example in their country. */
+    PRODUCT_UNAVAILABLE,
+
+    /** Google Play had a problem. Retrying later can succeed. */
+    STORE_PROBLEM,
+
+    /** The device's Play Store is too old for what was asked. */
+    FEATURE_NOT_SUPPORTED,
+
+    /**
+     * Play refused the request as malformed, such as a replacement mode the
+     * plan does not allow. A bug to fix, not something to show the customer.
+     */
+    INVALID_PURCHASE,
+
+    /** The subscription named in [RevFoxSubscriptionReplacement] is not owned on this Google account. */
+    OLD_SUBSCRIPTION_NOT_FOUND,
     NETWORK_FAILURE,
     INVALID_RESPONSE,
 

@@ -1,6 +1,9 @@
 package com.revfox.internal
 
+import android.app.Activity
+import android.app.Application
 import android.content.Context
+import android.os.Bundle
 import android.content.pm.ApplicationInfo
 import android.os.Handler
 import android.os.Looper
@@ -30,6 +33,7 @@ internal class Dependencies(
     val deviceAttributes: DeviceAttributes,
     val environment: RevFoxEnvironment,
     val foreground: ForegroundSignal,
+    val activities: ActivitySignal,
 )
 
 internal fun interface DependencyFactory {
@@ -45,6 +49,7 @@ internal val androidDependencies = DependencyFactory { context, configuration, s
         deviceAttributes = AndroidDeviceAttributes(context, storeClient::countryCode),
         environment = configuration.environment ?: defaultEnvironment(context),
         foreground = ProcessForegroundSignal(),
+        activities = ApplicationActivitySignal(context.applicationContext as? Application),
     )
 }
 
@@ -62,6 +67,30 @@ private fun defaultEnvironment(context: Context): RevFoxEnvironment =
 /** Calls back every time the app returns to the foreground. */
 internal fun interface ForegroundSignal {
     fun observe(onForeground: () -> Unit)
+}
+
+/** Calls back once, with the first activity to resume from now on. */
+internal fun interface ActivitySignal {
+    fun nextResumed(onResumed: (Activity) -> Unit)
+}
+
+internal class ApplicationActivitySignal(private val application: Application?) : ActivitySignal {
+    override fun nextResumed(onResumed: (Activity) -> Unit) {
+        val application = application ?: return
+        application.registerActivityLifecycleCallbacks(object : Application.ActivityLifecycleCallbacks {
+            override fun onActivityResumed(activity: Activity) {
+                application.unregisterActivityLifecycleCallbacks(this)
+                onResumed(activity)
+            }
+
+            override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) = Unit
+            override fun onActivityStarted(activity: Activity) = Unit
+            override fun onActivityPaused(activity: Activity) = Unit
+            override fun onActivityStopped(activity: Activity) = Unit
+            override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) = Unit
+            override fun onActivityDestroyed(activity: Activity) = Unit
+        })
+    }
 }
 
 internal class ProcessForegroundSignal : ForegroundSignal {

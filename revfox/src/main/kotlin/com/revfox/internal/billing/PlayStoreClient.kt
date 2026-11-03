@@ -8,7 +8,10 @@ import com.android.billingclient.api.BillingClientStateListener
 import com.android.billingclient.api.BillingFlowParams
 import com.android.billingclient.api.BillingResult
 import com.android.billingclient.api.ConsumeParams
+import com.android.billingclient.api.BillingFlowParams.ProductDetailsParams.SubscriptionProductReplacementParams
 import com.android.billingclient.api.GetBillingConfigParams
+import com.android.billingclient.api.InAppMessageParams
+import com.android.billingclient.api.InAppMessageResult
 import com.android.billingclient.api.PendingPurchasesParams
 import com.android.billingclient.api.ProductDetails
 import com.android.billingclient.api.Purchase
@@ -20,6 +23,7 @@ import com.android.billingclient.api.queryProductDetails
 import com.android.billingclient.api.queryPurchasesAsync
 import com.revfox.RevFoxErrorCode
 import com.revfox.RevFoxException
+import com.revfox.RevFoxReplacementMode
 import com.revfox.internal.log
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -28,6 +32,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -105,7 +110,7 @@ internal class PlayStoreClient(
      * partial list beats no list.
      */
     private suspend fun queryPurchases(): List<Purchase> {
-        if (!connect()) return emptyList()
+        if (!connect().isOk) return emptyList()
         return listOf(BillingClient.ProductType.SUBS, BillingClient.ProductType.INAPP).flatMap { type ->
             val (result, purchases) = client.queryPurchasesAsync(
                 QueryPurchasesParams.newBuilder().setProductType(type).build(),
@@ -121,7 +126,7 @@ internal class PlayStoreClient(
 
     override suspend fun complete(purchase: StorePurchase, consume: Boolean) {
         if (!consume && purchase.isAcknowledged) return
-        if (!connect()) return
+        if (!connect().isOk) return
 
         val result: BillingResult = if (consume) {
             client.consumePurchase(
@@ -143,8 +148,9 @@ internal class PlayStoreClient(
 
     override suspend fun productDetails(productIds: List<String>): List<StoreProductDetails> {
         if (productIds.isEmpty()) return emptyList()
-        if (!connect()) {
-            throw RevFoxException(
+        val connection = connect()
+        if (!connection.isOk) {
+            throw connection.toException(
                 RevFoxErrorCode.STORE_PRODUCTS_UNAVAILABLE,
                 "Could not connect to Google Play to load products.",
             )
@@ -168,13 +174,8 @@ internal class PlayStoreClient(
 
         val (result, queried) = client.queryProductDetails(params)
 
-        if (result.responseCode != BillingClient.BillingResponseCode.OK) {
-            throw RevFoxException(
-                code = RevFoxErrorCode.STORE_PRODUCTS_UNAVAILABLE,
-                message = "Could not load products from Google Play.",
-                playResponseCode = result.responseCode,
-                playDebugMessage = result.debugMessage,
-            )
+        if (!result.isOk) {
+            throw result.toException(RevFoxErrorCode.STORE_PRODUCTS_UNAVAILABLE, "Could not load products from Google Play.")
         }
         return queried.orEmpty().map { it.toStore() }
     }
@@ -182,8 +183,7 @@ internal class PlayStoreClient(
     override suspend fun launchPurchase(
         activity: Activity,
         product: StoreProductDetails,
-        offerToken: String?,
-        obfuscatedAccountId: String?,
+        request: StoreLaunchRequest,
     ): StorePurchaseFlowResult {
         val details = product.handle as? ProductDetails
             ?: return StorePurchaseFlowResult.Failed(
@@ -193,9 +193,10 @@ internal class PlayStoreClient(
                     productId = product.productId,
                 ),
             )
-        if (!connect()) {
+        val connection = connect()
+        if (!connection.isOk) {
             return StorePurchaseFlowResult.Failed(
-                RevFoxException(RevFoxErrorCode.PURCHASE_FAILED, "Could not connect to Google Play."),
+                connection.toException(RevFoxErrorCode.PURCHASE_FAILED, "Could not connect to Google Play."),
             )
         }
 
@@ -205,21 +206,43 @@ internal class PlayStoreClient(
             RevFoxException(RevFoxErrorCode.PURCHASE_IN_PROGRESS, "Another purchase is already in progress."),
         )
 
+        val replacement = request.replacement
         val productParams = BillingFlowParams.ProductDetailsParams.newBuilder()
             .setProductDetails(details)
-            .apply { offerToken?.let(::setOfferToken) }
+            .apply { request.offerToken?.let(::setOfferToken) }
+            .apply {
+                if (replacement != null) {
+                    setSubscriptionProductReplacementParams(
+                        SubscriptionProductReplacementParams.newBuilder()
+                            .setOldProductId(replacement.oldProductId)
+                            .setReplacementMode(replacement.mode.toPlay())
+                            .build(),
+                    )
+                }
+            }
             .build()
         val flowParams = BillingFlowParams.newBuilder()
             .setProductDetailsParamsList(listOf(productParams))
-            .apply { obfuscatedAccountId?.let(::setObfuscatedAccountId) }
+            .setIsOfferPersonalized(request.isPersonalizedPrice)
+            .apply { request.obfuscatedAccountId?.let(::setObfuscatedAccountId) }
+            .apply {
+                // Play still takes the old token here; the mode above replaces this one's.
+                if (replacement != null) {
+                    setSubscriptionUpdateParams(
+                        BillingFlowParams.SubscriptionUpdateParams.newBuilder()
+                            .setOldPurchaseToken(replacement.oldPurchaseToken)
+                            .build(),
+                    )
+                }
+            }
             .build()
 
         val launched = withContext(Dispatchers.Main.immediate) {
             client.launchBillingFlow(activity, flowParams)
         }
-        if (launched.responseCode != BillingClient.BillingResponseCode.OK) {
+        if (!launched.isOk) {
             synchronized(inFlightLock) { if (inFlight === flight) inFlight = null }
-            return launched.toFlowResult(emptyList())
+            return launched.toFlowResult(emptyList(), replacement)
         }
 
         val (result, purchases) = try {
@@ -229,10 +252,13 @@ internal class PlayStoreClient(
             // next purchase can start. The late answer then reaches `updates`.
             synchronized(inFlightLock) { if (inFlight === flight) inFlight = null }
         }
-        return result.toFlowResult(purchases)
+        return result.toFlowResult(purchases, replacement)
     }
 
-    private fun BillingResult.toFlowResult(purchases: List<Purchase>): StorePurchaseFlowResult {
+    private fun BillingResult.toFlowResult(
+        purchases: List<Purchase>,
+        replacement: StoreReplacement?,
+    ): StorePurchaseFlowResult {
         if (responseCode != BillingClient.BillingResponseCode.OK &&
             responseCode != BillingClient.BillingResponseCode.USER_CANCELED
         ) {
@@ -243,23 +269,35 @@ internal class PlayStoreClient(
                 StorePurchaseFlowResult.Purchased(purchases.map(StorePurchase::from))
             BillingClient.BillingResponseCode.USER_CANCELED ->
                 StorePurchaseFlowResult.Cancelled
-            BillingClient.BillingResponseCode.ITEM_ALREADY_OWNED ->
+            BillingClient.BillingResponseCode.ITEM_NOT_OWNED.takeIf { replacement != null } ->
                 StorePurchaseFlowResult.Failed(
                     RevFoxException(
-                        RevFoxErrorCode.PRODUCT_ALREADY_PURCHASED,
-                        "The customer already owns this product. Restore purchases instead.",
+                        RevFoxErrorCode.OLD_SUBSCRIPTION_NOT_FOUND,
+                        "Google Play does not hold the subscription being replaced, ${replacement?.oldProductId}.",
                         playResponseCode = responseCode,
                         playDebugMessage = debugMessage,
                     ),
                 )
             else -> StorePurchaseFlowResult.Failed(
-                RevFoxException(
-                    RevFoxErrorCode.PURCHASE_FAILED,
-                    "Google Play could not complete the purchase.",
-                    playResponseCode = responseCode,
-                    playDebugMessage = debugMessage,
-                ),
+                toException(RevFoxErrorCode.PURCHASE_FAILED, "Google Play could not complete the purchase."),
             )
+        }
+    }
+
+    override fun showInAppMessages(activity: Activity, onStatusUpdated: () -> Unit) {
+        scope.launch {
+            if (!connect().isOk) return@launch
+            val params = InAppMessageParams.newBuilder()
+                .addInAppMessageCategoryToShow(InAppMessageParams.InAppMessageCategoryId.TRANSACTIONAL)
+                .build()
+            val shown = withContext(Dispatchers.Main.immediate) {
+                client.showInAppMessages(activity, params) { result ->
+                    if (result.responseCode == InAppMessageResult.InAppMessageResponseCode.SUBSCRIPTION_STATUS_UPDATED) {
+                        onStatusUpdated()
+                    }
+                }
+            }
+            if (!shown.isOk) log.warn { "could not show Play in-app messages: ${shown.describe()}" }
         }
     }
 
@@ -283,7 +321,7 @@ internal class PlayStoreClient(
     }
 
     private suspend fun readCountryCode(): String? {
-        if (!connect()) return null
+        if (!connect().isOk) return null
         return suspendCancellableCoroutine { continuation ->
             client.getBillingConfigAsync(GetBillingConfigParams.newBuilder().build()) { result, config ->
                 continuation.resume(
@@ -293,9 +331,9 @@ internal class PlayStoreClient(
         }
     }
 
-    /** Whether the client is ready. Failures are logged, never thrown. */
-    private suspend fun connect(): Boolean = connectionMutex.withLock {
-        if (client.isReady) return@withLock true
+    /** `OK` once the client is ready. Failures are logged, never thrown. */
+    private suspend fun connect(): BillingResult = connectionMutex.withLock {
+        if (client.isReady) return@withLock BillingResult.newBuilder().setResponseCode(BillingClient.BillingResponseCode.OK).build()
         val result: BillingResult = suspendCancellableCoroutine { continuation ->
             client.startConnection(object : BillingClientStateListener {
                 override fun onBillingSetupFinished(result: BillingResult) {
@@ -306,9 +344,8 @@ internal class PlayStoreClient(
                 override fun onBillingServiceDisconnected() = Unit
             })
         }
-        val ready = result.responseCode == BillingClient.BillingResponseCode.OK
-        if (!ready) log.error { "could not connect to Google Play: ${result.describe()}" }
-        ready
+        if (!result.isOk) log.error { "could not connect to Google Play: ${result.describe()}" }
+        result
     }
 
     private companion object {
@@ -317,6 +354,54 @@ internal class PlayStoreClient(
 }
 
 private fun BillingResult.describe() = "code=$responseCode message=$debugMessage"
+
+private val BillingResult.isOk get() = responseCode == BillingClient.BillingResponseCode.OK
+
+private fun BillingResult.toException(fallback: RevFoxErrorCode, fallbackMessage: String) =
+    playException(responseCode, debugMessage, fallback, fallbackMessage)
+
+/**
+ * A Play response code as one of the SDK's own, so apps can switch on the
+ * same codes as on iOS. Codes with no counterpart fall back to [fallback],
+ * the failed operation's own code.
+ */
+@Suppress("DEPRECATION")
+internal fun playException(
+    responseCode: Int,
+    debugMessage: String?,
+    fallback: RevFoxErrorCode,
+    fallbackMessage: String,
+): RevFoxException {
+    val (code, message) = when (responseCode) {
+        BillingClient.BillingResponseCode.BILLING_UNAVAILABLE ->
+            RevFoxErrorCode.PURCHASE_NOT_ALLOWED to "Google Play Billing isn't available on this device or Google account."
+        BillingClient.BillingResponseCode.ITEM_UNAVAILABLE ->
+            RevFoxErrorCode.PRODUCT_UNAVAILABLE to "The product isn't available to this customer."
+        BillingClient.BillingResponseCode.NETWORK_ERROR ->
+            RevFoxErrorCode.NETWORK_FAILURE to "Google Play could not be reached."
+        BillingClient.BillingResponseCode.SERVICE_UNAVAILABLE,
+        BillingClient.BillingResponseCode.SERVICE_DISCONNECTED,
+        BillingClient.BillingResponseCode.SERVICE_TIMEOUT,
+        BillingClient.BillingResponseCode.ERROR,
+        -> RevFoxErrorCode.STORE_PROBLEM to "Google Play had a problem. Try again later."
+        BillingClient.BillingResponseCode.FEATURE_NOT_SUPPORTED ->
+            RevFoxErrorCode.FEATURE_NOT_SUPPORTED to "This device's Google Play Store doesn't support the request."
+        BillingClient.BillingResponseCode.DEVELOPER_ERROR ->
+            RevFoxErrorCode.INVALID_PURCHASE to "Google Play refused the request as invalid."
+        BillingClient.BillingResponseCode.ITEM_ALREADY_OWNED ->
+            RevFoxErrorCode.PRODUCT_ALREADY_PURCHASED to "The customer already owns this product. Restore purchases instead."
+        else -> fallback to fallbackMessage
+    }
+    return RevFoxException(code, message, playResponseCode = responseCode, playDebugMessage = debugMessage)
+}
+
+private fun RevFoxReplacementMode.toPlay(): Int = when (this) {
+    RevFoxReplacementMode.WITH_TIME_PRORATION -> SubscriptionProductReplacementParams.ReplacementMode.WITH_TIME_PRORATION
+    RevFoxReplacementMode.CHARGE_PRORATED_PRICE -> SubscriptionProductReplacementParams.ReplacementMode.CHARGE_PRORATED_PRICE
+    RevFoxReplacementMode.CHARGE_FULL_PRICE -> SubscriptionProductReplacementParams.ReplacementMode.CHARGE_FULL_PRICE
+    RevFoxReplacementMode.WITHOUT_PRORATION -> SubscriptionProductReplacementParams.ReplacementMode.WITHOUT_PRORATION
+    RevFoxReplacementMode.DEFERRED -> SubscriptionProductReplacementParams.ReplacementMode.DEFERRED
+}
 
 private fun ProductDetails.toStore() = StoreProductDetails(
     productId = productId,

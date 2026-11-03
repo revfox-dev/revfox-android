@@ -21,6 +21,10 @@ import java.net.URI
  * @property consumableProductIds One-time products that can be bought again.
  *   Google Play does not say which products are consumable, so RevFox consumes
  *   exactly these and acknowledges every other purchase.
+ * @property showInAppMessagesAutomatically Shows Play's in-app messages, such
+ *   as a declined payment the customer can fix without leaving the app, the
+ *   first time an activity resumes after [RevFox.initialize]. Turn it off to
+ *   choose the moment yourself with [RevFox.showInAppMessages].
  */
 public data class RevFoxConfiguration @JvmOverloads constructor(
     val apiKey: String,
@@ -30,6 +34,7 @@ public data class RevFoxConfiguration @JvmOverloads constructor(
     val allowInsecure: Boolean = false,
     val environment: RevFoxEnvironment? = null,
     val consumableProductIds: Set<String> = emptySet(),
+    val showInAppMessagesAutomatically: Boolean = true,
 ) {
 
     internal fun validate() {

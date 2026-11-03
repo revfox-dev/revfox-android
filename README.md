@@ -164,7 +164,7 @@ for (product in products) {
 
 ```kotlin
 RevFox.purchase(activity, oneTimeProduct)
-RevFox.purchase(activity, basePlan)          // applies the first eligible offer, if any
+RevFox.purchase(activity, basePlan)          // applies basePlan.defaultOffer, if any
 RevFox.purchase(activity, basePlan, offer)   // applies that offer
 RevFox.purchase(activity, basePlan, null)    // same as omitting the offer
 ```
@@ -174,6 +174,32 @@ reached; the purchase stays unacknowledged and the next launch reports it. A pur
 reported as failed because of the network. `RevFoxPurchaseResult.Pending` means the payment
 completes elsewhere; the result arrives through `RevFox.customer`.
 `obfuscatedAccountId` ties the purchase to your own account id and must not contain personal data.
+`isPersonalizedPrice = true` makes Play show the EU disclosure for a price personalised by
+automated decision-making.
+
+### Change plan
+
+Pass the subscription being replaced to upgrade, downgrade or switch base plan. Without it Play
+starts a second subscription and bills for both.
+
+```kotlin
+RevFox.purchase(
+    activity,
+    yearly,
+    replacing = RevFoxSubscriptionReplacement("pro:monthly", RevFoxReplacementMode.WITH_TIME_PRORATION),
+)
+```
+
+The old subscription must be owned by the device's Google account, or `purchase` throws
+`OLD_SUBSCRIPTION_NOT_FOUND`. With `DEFERRED` the purchase succeeds now and the new plan takes
+effect at the next renewal. A mode Play does not allow for the change throws `INVALID_PURCHASE`.
+
+### In-app messages
+
+RevFox shows Google Play's in-app messages, such as a declined payment the customer can fix
+without leaving the app, the first time an activity resumes after `initialize`. Fixing a payment
+refreshes `RevFox.customer`. Set `showInAppMessagesAutomatically = false` in the configuration
+and call `RevFox.showInAppMessages(activity)` to choose the moment yourself.
 
 ## Restore
 
@@ -192,8 +218,9 @@ acknowledges or consumes a purchase.
   purchases under. `fetchProducts(listOf("pro"))` returns every base plan of `pro`;
   `fetchProducts(listOf("pro:monthly"))` returns the subscription with only that base plan.
 - **Offers.** Play only lists the offers a customer is eligible for. With no offer passed,
-  `purchase` applies the first eligible offer Play currently lists for the base plan, or the base
-  plan alone when there is none; tag an offer `revfox-ignore` in Play Console to keep it out of both. Passing an offer
+  `purchase` applies the base plan's `defaultOffer`: the eligible offer with the longest free
+  trial, then the one that costs least before the base price. With none, the base plan applies
+  alone. Tag an offer `revfox-ignore` in Play Console to keep it out. Passing an offer
   the customer is not eligible for throws `RevFoxErrorCode.OFFER_NOT_FOUND`.
 - **Consumables.** Play does not say which one-time products can be bought again, so list them
   in `RevFoxConfiguration.consumableProductIds`. RevFox consumes those and acknowledges
@@ -219,8 +246,9 @@ does it after the backend records the purchase.
 
 Every failure is a `RevFoxException`. Branch on `code`, a `RevFoxErrorCode`; `message` is for
 people. `HTTP_ERROR` carries `httpStatus`, and `BACKEND_ERROR` carries `backendCode` and
-`backendDetails`. Store failures carry `playResponseCode` and `playDebugMessage`; some failures
-also carry `productId`, `offerId` and `orderId`.
+`backendDetails`. Store failures carry `playResponseCode` and `playDebugMessage`, and Play's
+response codes map to the codes below, which match the iOS SDK's where the stores have an
+equivalent. Some failures also carry `productId`, `offerId` and `orderId`.
 
 ```kotlin
 try {
@@ -245,13 +273,19 @@ try {
 | `PACKAGE_NOT_FOUND` | No such package is configured for this app and store. |
 | `PRODUCT_NOT_FOUND` | Google Play does not know the product. |
 | `OFFER_NOT_FOUND` | The customer is not eligible for the offer passed to `purchase`. |
-| `STORE_PRODUCTS_UNAVAILABLE` | Google Play could not return the products. |
-| `PRODUCT_ALREADY_PURCHASED` | The customer already owns this product. |
-| `PURCHASE_FAILED` | Google Play failed the purchase. |
+| `STORE_PRODUCTS_UNAVAILABLE` | Google Play could not return the products, for a reason with no code of its own. |
+| `PRODUCT_ALREADY_PURCHASED` | The customer already owns this product (`ITEM_ALREADY_OWNED`). |
+| `PURCHASE_FAILED` | Google Play failed the purchase, for a reason with no code of its own. |
+| `PURCHASE_NOT_ALLOWED` | Play Billing is not available on this device or Google account (`BILLING_UNAVAILABLE`). |
+| `PRODUCT_UNAVAILABLE` | The product is not sold to this customer, for example in their country (`ITEM_UNAVAILABLE`). |
+| `STORE_PROBLEM` | Google Play had a problem; try again later (`ERROR`, `SERVICE_UNAVAILABLE`, `SERVICE_DISCONNECTED`, `SERVICE_TIMEOUT`). |
+| `FEATURE_NOT_SUPPORTED` | The device's Play Store is too old for the request. |
+| `INVALID_PURCHASE` | Play refused the request as malformed, such as a replacement mode the plan does not allow; a bug, not a customer message (`DEVELOPER_ERROR`). |
+| `OLD_SUBSCRIPTION_NOT_FOUND` | The subscription passed as `replacing` is not owned on this Google account. |
 | `PURCHASE_IN_PROGRESS` | Another purchase is already open. |
 | `PURCHASE_PENDING` | `syncPurchase` got a purchase that is not paid yet. |
 | `PURCHASE_UNAVAILABLE` | `purchase` was called with `PurchasesCompletedBy.MY_APP`; use your own flow and `syncPurchase`. |
-| `NETWORK_FAILURE` | The backend could not be reached. |
+| `NETWORK_FAILURE` | The backend, or Google Play (`NETWORK_ERROR`), could not be reached. |
 | `INVALID_RESPONSE` | The backend answered with something the SDK cannot read. |
 | `HTTP_ERROR` | The backend answered with an error and no recognisable body; see `httpStatus`. |
 | `RECEIPT_INVALID` | Reserved backend code for a permanent purchase rejection; the backend does not send it yet. |

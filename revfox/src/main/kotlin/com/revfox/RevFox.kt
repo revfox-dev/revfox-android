@@ -206,14 +206,20 @@ public object RevFox {
      *   identifier. Defaults to the current customer id when that id is one
      *   this SDK generated, since those are UUIDs precisely so they can be used
      *   here. Must not contain personal data.
+     * @param isPersonalizedPrice Set when the price was personalised by
+     *   automated decision-making, so Play shows the disclosure EU law
+     *   requires on its purchase sheet.
      * @throws RevFoxException when the store fails, or when the backend refuses
-     *   the purchase outright.
+     *   the purchase outright. Store failures carry a code such as
+     *   [RevFoxErrorCode.PURCHASE_NOT_ALLOWED] or [RevFoxErrorCode.STORE_PROBLEM],
+     *   and Play's own in [RevFoxException.playResponseCode].
      */
     public suspend fun purchase(
         activity: Activity,
         product: RevFoxProduct.OneTime,
         obfuscatedAccountId: String? = null,
-    ): RevFoxPurchaseResult = requireEngine().purchase(activity, product, obfuscatedAccountId)
+        isPersonalizedPrice: Boolean = false,
+    ): RevFoxPurchaseResult = requireEngine().purchase(activity, product, obfuscatedAccountId, isPersonalizedPrice)
 
     /**
      * Subscribes to a base plan and reports it to the backend. Reports the
@@ -222,20 +228,40 @@ public object RevFox {
      * @param activity The activity Play shows its purchase sheet over.
      * @param basePlan A base plan of a product from [fetchProducts] or
      *   [fetchPackage].
-     * @param offer One of [RevFoxBasePlan.offers]. Defaults to the first
-     *   eligible offer Play currently lists for the base plan, or the base plan
-     *   alone when there is none.
+     * @param offer One of [RevFoxBasePlan.offers]. Defaults to
+     *   [RevFoxBasePlan.defaultOffer], or the base plan alone when there is
+     *   none.
      * @param obfuscatedAccountId As for the one-time purchase.
+     * @param isPersonalizedPrice As for the one-time purchase.
+     * @param replacing The subscription this one replaces, for an upgrade,
+     *   downgrade or base plan switch. Without it Play starts a second
+     *   subscription alongside the first.
      * @throws RevFoxException with [RevFoxErrorCode.OFFER_NOT_FOUND] when the
-     *   customer is not eligible for [offer]; when the store fails; or when the
-     *   backend refuses the purchase outright.
+     *   customer is not eligible for [offer];
+     *   [RevFoxErrorCode.OLD_SUBSCRIPTION_NOT_FOUND] when this Google account
+     *   does not own the subscription being replaced; when the store fails; or
+     *   when the backend refuses the purchase outright.
      */
     public suspend fun purchase(
         activity: Activity,
         basePlan: RevFoxBasePlan,
         offer: RevFoxOffer? = null,
         obfuscatedAccountId: String? = null,
-    ): RevFoxPurchaseResult = requireEngine().purchase(activity, basePlan, offer, obfuscatedAccountId)
+        isPersonalizedPrice: Boolean = false,
+        replacing: RevFoxSubscriptionReplacement? = null,
+    ): RevFoxPurchaseResult =
+        requireEngine().purchase(activity, basePlan, offer, obfuscatedAccountId, isPersonalizedPrice, replacing)
+
+    /**
+     * Shows any message Google Play has for the customer, such as a declined
+     * payment they can fix without leaving the app. Play decides whether there
+     * is one and how often it appears. Fixing a payment here refreshes
+     * [customer].
+     *
+     * Called for you when [RevFoxConfiguration.showInAppMessagesAutomatically]
+     * is on, as it is by default.
+     */
+    public fun showInAppMessages(activity: Activity): Unit = requireEngine().showInAppMessages(activity)
 
     /**
      * Reports a purchase your own code obtained from Play Billing.

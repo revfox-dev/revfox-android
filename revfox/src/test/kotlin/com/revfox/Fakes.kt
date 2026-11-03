@@ -3,8 +3,10 @@ package com.revfox
 import android.app.Activity
 import com.revfox.internal.Dependencies
 import com.revfox.internal.DependencyFactory
+import com.revfox.internal.ActivitySignal
 import com.revfox.internal.ForegroundSignal
 import com.revfox.internal.billing.StoreClient
+import com.revfox.internal.billing.StoreLaunchRequest
 import com.revfox.internal.billing.StoreProductDetails
 import com.revfox.internal.billing.StorePurchase
 import com.revfox.internal.billing.StorePurchaseFlowResult
@@ -129,18 +131,36 @@ internal class FakeStoreClient : StoreClient {
     override suspend fun productDetails(productIds: List<String>): List<StoreProductDetails> =
         products.filter { it.productId in productIds }
 
+    val launchRequests = mutableListOf<StoreLaunchRequest>()
+    val inAppMessageActivities = mutableListOf<Activity>()
+    var inAppMessageStatusUpdated: (() -> Unit)? = null
+
     override suspend fun launchPurchase(
         activity: Activity,
         product: StoreProductDetails,
-        offerToken: String?,
-        obfuscatedAccountId: String?,
+        request: StoreLaunchRequest,
     ): StorePurchaseFlowResult {
-        launches += Triple(product.productId, offerToken, obfuscatedAccountId)
+        launches += Triple(product.productId, request.offerToken, request.obfuscatedAccountId)
+        launchRequests += request
         diskAtLaunch += diskSnapshot()
         return launchResult
     }
 
+    override fun showInAppMessages(activity: Activity, onStatusUpdated: () -> Unit) {
+        inAppMessageActivities += activity
+        inAppMessageStatusUpdated = onStatusUpdated
+    }
+
     override suspend fun countryCode(): String? = "TR"
+}
+
+internal class FakeActivities : ActivitySignal {
+    private var callback: ((Activity) -> Unit)? = null
+    override fun nextResumed(onResumed: (Activity) -> Unit) {
+        callback = onResumed
+    }
+    val isWaiting: Boolean get() = callback != null
+    fun resume(activity: Activity) = callback?.also { callback = null }?.invoke(activity)
 }
 
 internal class FakeForeground : ForegroundSignal {
@@ -157,6 +177,7 @@ internal class Harness(
     val backend: FakeBackend = FakeBackend(),
     val storeClient: FakeStoreClient = FakeStoreClient(),
     val foreground: FakeForeground = FakeForeground(),
+    val activities: FakeActivities = FakeActivities(),
     var deviceAttributes: Map<String, String> = mapOf("\$platform" to "android"),
     val environment: RevFoxEnvironment = RevFoxEnvironment.PRODUCTION,
 ) {
@@ -168,6 +189,7 @@ internal class Harness(
             deviceAttributes = { deviceAttributes },
             environment = environment,
             foreground = foreground,
+            activities = activities,
         )
     }
 
