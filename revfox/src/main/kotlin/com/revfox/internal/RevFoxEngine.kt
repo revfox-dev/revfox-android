@@ -17,6 +17,7 @@ import com.revfox.internal.attributes.AttributeStore
 import com.revfox.internal.billing.StoreProductDetails
 import com.revfox.internal.billing.StorePurchase
 import com.revfox.internal.billing.StorePurchaseFlowResult
+import com.revfox.internal.billing.defaultOfferFor
 import com.revfox.internal.billing.offersFor
 import com.revfox.internal.billing.toPublic
 import com.revfox.internal.networking.networkFailure
@@ -287,11 +288,10 @@ internal class RevFoxEngine(
                     productId = storeId,
                 )
             // Tokens come from what Play says now; the plan may have been fetched long ago.
-            val offers = details.offersFor(basePlan.id)
             val chosen = if (offer != null) {
-                offers.firstOrNull { it.offerId == offer.id } ?: throw offerNotFound(offer.id)
+                details.offersFor(basePlan.id).firstOrNull { it.offerId == offer.id } ?: throw offerNotFound(offer.id)
             } else {
-                offers.firstOrNull() ?: base
+                details.defaultOfferFor(basePlan.id) ?: base
             }
             chosen.offerToken
         }

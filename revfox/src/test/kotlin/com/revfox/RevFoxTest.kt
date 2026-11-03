@@ -2,6 +2,7 @@ package com.revfox
 
 import android.app.Activity
 import com.revfox.internal.attributes.AttributeKey
+import com.revfox.internal.billing.StorePricingPhase.Companion.FINITE_RECURRING
 import com.revfox.internal.billing.StorePurchaseFlowResult
 import com.revfox.internal.sha256
 import com.revfox.internal.storage.StorageKeys
@@ -489,6 +490,15 @@ class PurchaseTest {
         assertTrue(result is RevFoxPurchaseResult.Success)
         assertEquals(Triple("pro", "token-monthly-trial", RevFox.customerId), h.storeClient.launches.single())
         assertEquals(listOf("token-1" to false), h.storeClient.completed)
+    }
+
+    @Test fun purchaseAppliesTheMostValuableOfferNotPlaysFirst() = runTest {
+        val h = harness()
+        val long = offer("monthly", "long", phases = listOf(phase(0, "P2W", FINITE_RECURRING, cycles = 1), phase(9_990_000)))
+        h.storeClient.products = listOf(subscription(offers = listOf(basePlan("monthly"), trial("monthly"), long)))
+        launched(h)
+        RevFox.purchase(activity, monthly())
+        assertEquals("token-monthly-long", h.storeClient.launches.single().second)
     }
 
     @Test fun purchaseWithoutOffersUsesTheBasePlan() = runTest {

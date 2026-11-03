@@ -1,5 +1,6 @@
 package com.revfox
 
+import com.revfox.internal.billing.best
 import java.math.BigDecimal
 
 /**
@@ -49,18 +50,22 @@ public data class RevFoxBasePlan(
     val billingPeriod: RevFoxPeriod,
     /** A prepaid plan does not renew; the customer tops it up by buying again. */
     val isPrepaid: Boolean,
-    /**
-     * The offers the customer is eligible for, in Play's order. With no offer
-     * named, [RevFox.purchase] applies the first eligible offer Play currently
-     * lists for the base plan, which can differ from this list if it was
-     * fetched a while ago.
-     */
+    /** The offers the customer is eligible for, in Play's order. */
     val offers: List<RevFoxOffer>,
     /** As [RevFoxProduct.packageId]; buying the plan reports this package. */
     val packageId: String?,
 ) {
     /** `productId:basePlanId`, the id the backend reports purchases of this plan under. */
     public val storeId: String get() = "$productId:$id"
+
+    /**
+     * The offer [RevFox.purchase] applies when you name none: the one with the
+     * longest free trial, then the one costing least before the base price.
+     * Tag an offer `revfox-ignore` to keep it out. The purchase decides from
+     * the offers Play lists at that moment, which can differ from [offers] if
+     * they were fetched a while ago.
+     */
+    public val defaultOffer: RevFoxOffer? get() = offers.best()
 }
 
 /**

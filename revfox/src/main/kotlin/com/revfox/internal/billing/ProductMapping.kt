@@ -63,11 +63,41 @@ private fun StoreProductDetails.basePlan(base: StoreSubscriptionOffer): RevFoxBa
 
 /**
  * The offers Play says this customer is eligible for on [basePlanId], in Play's
- * order. Play only lists offers the customer can take, so the first is the one
- * a purchase applies by default.
+ * order. Play only lists offers the customer can take.
  */
 internal fun StoreProductDetails.offersFor(basePlanId: String): List<StoreSubscriptionOffer> =
     subscriptionOffers.filter { it.basePlanId == basePlanId && it.toPublic() != null }
+
+/** What a purchase of [basePlanId] applies when the app names no offer. */
+internal fun StoreProductDetails.defaultOfferFor(basePlanId: String): StoreSubscriptionOffer? {
+    val offers = offersFor(basePlanId)
+    val best = offers.mapNotNull { it.toPublic() }.best() ?: return null
+    return offers.first { it.offerId == best.id }
+}
+
+/**
+ * The longest free time wins; among equal free time, the lowest cost before
+ * the base price. A tie keeps Play's order, which has no meaning of its own.
+ */
+internal fun List<RevFoxOffer>.best(): RevFoxOffer? =
+    sortedWith(compareByDescending<RevFoxOffer> { it.freeDays() }.thenBy { it.introCost() }).firstOrNull()
+
+private fun RevFoxOffer.introPhases() = phases.dropLast(1)
+
+private fun RevFoxOffer.freeDays(): Int =
+    introPhases().filter { it.price.amount.signum() == 0 }.sumOf { it.billingPeriod.days() * it.cycles() }
+
+private fun RevFoxOffer.introCost(): BigDecimal =
+    introPhases().fold(BigDecimal.ZERO) { sum, phase -> sum + phase.price.amount * phase.cycles().toBigDecimal() }
+
+private fun RevFoxPricingPhase.cycles() = cycleCount.coerceAtLeast(1)
+
+private fun RevFoxPeriod.days(): Int = count * when (unit) {
+    RevFoxPeriodUnit.DAY -> 1
+    RevFoxPeriodUnit.WEEK -> 7
+    RevFoxPeriodUnit.MONTH -> 30
+    RevFoxPeriodUnit.YEAR -> 365
+}
 
 /**
  * `null` for the base plan itself and for offers RevFox does not apply: ones
