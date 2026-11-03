@@ -2,12 +2,16 @@ package com.revfox
 
 import com.revfox.internal.billing.IGNORED_OFFER_TAG
 import com.revfox.internal.billing.StorePricingPhase
+import com.revfox.internal.billing.StorePricingPhase.Companion.FINITE_RECURRING
+import com.revfox.internal.billing.StorePricingPhase.Companion.INFINITE_RECURRING
+import com.revfox.internal.billing.StorePricingPhase.Companion.NON_RECURRING
 import com.revfox.internal.billing.StoreProductDetails
 import com.revfox.internal.billing.StoreProductType
 import com.revfox.internal.billing.StoreSubscriptionOffer
 import com.revfox.internal.billing.parsePeriod
 import com.revfox.internal.billing.toPublic
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -16,7 +20,7 @@ import java.math.BigDecimal
 internal fun phase(
     micros: Long,
     period: String = "P1M",
-    mode: Int = StorePricingPhase.INFINITE_RECURRING,
+    recurrence: Int = INFINITE_RECURRING,
     cycles: Int = 0,
 ) = StorePricingPhase(
     priceMicros = micros,
@@ -24,7 +28,7 @@ internal fun phase(
     currencyCode = "USD",
     billingPeriod = period,
     billingCycleCount = cycles,
-    recurrenceMode = mode,
+    recurrenceMode = recurrence,
 )
 
 internal fun subscription(
@@ -39,6 +43,15 @@ internal fun subscription(
     subscriptionOffers = offers,
 )
 
+internal fun oneTime(id: String = "coins", micros: Long = 990_000) = StoreProductDetails(
+    productId = id,
+    type = StoreProductType.INAPP,
+    name = "Coins",
+    description = "",
+    oneTimeOffer = phase(micros, period = "", recurrence = NON_RECURRING),
+    subscriptionOffers = emptyList(),
+)
+
 internal fun basePlan(id: String, period: String = "P1M", micros: Long = 9_990_000) = StoreSubscriptionOffer(
     basePlanId = id,
     offerId = null,
@@ -47,108 +60,139 @@ internal fun basePlan(id: String, period: String = "P1M", micros: Long = 9_990_0
     phases = listOf(phase(micros, period)),
 )
 
+internal fun offer(
+    basePlanId: String,
+    offerId: String,
+    tags: List<String> = emptyList(),
+    phases: List<StorePricingPhase>,
+) = StoreSubscriptionOffer(
+    basePlanId = basePlanId,
+    offerId = offerId,
+    offerToken = "token-$basePlanId-$offerId",
+    tags = tags,
+    phases = phases,
+)
+
 internal fun trial(basePlanId: String, offerId: String = "trial", tags: List<String> = emptyList()) =
-    StoreSubscriptionOffer(
-        basePlanId = basePlanId,
-        offerId = offerId,
-        offerToken = "token-$basePlanId-$offerId",
-        tags = tags,
-        phases = listOf(
-            phase(0, "P1W", StorePricingPhase.FINITE_RECURRING, cycles = 1),
-            phase(9_990_000),
-        ),
-    )
+    offer(basePlanId, offerId, tags, listOf(phase(0, "P1W", FINITE_RECURRING, cycles = 1), phase(9_990_000)))
+
+private fun StoreProductDetails.subscription() = toPublic(emptySet()) as RevFoxProduct.Subscription
+
+private fun usd(amount: String, formatted: String) = RevFoxPrice(BigDecimal(amount), formatted, "USD")
 
 class ProductMappingTest {
 
-    @Test fun eachBasePlanIsAProduct() {
-        val products = subscription(offers = listOf(basePlan("monthly"), basePlan("yearly", "P1Y"))).toPublic(emptySet())
-        assertEquals(listOf("pro:monthly", "pro:yearly"), products.map { it.id })
-        assertTrue(products.all { it.subscriptionGroupId == "pro" })
-        assertTrue(products.all { it.kind == RevFoxProductKind.AUTO_RENEWABLE_SUBSCRIPTION })
-        assertEquals(RevFoxSubscriptionPeriod(RevFoxPeriodUnit.YEAR, 1), products[1].subscriptionPeriod)
+    @Test fun eachBasePlanBelongsToItsSubscription() {
+        val product = subscription(offers = listOf(basePlan("monthly"), basePlan("yearly", "P1Y"))).subscription()
+        assertEquals("pro", product.id)
+        assertEquals(listOf("monthly", "yearly"), product.basePlans.map { it.id })
+        assertTrue(product.basePlans.all { it.productId == "pro" })
+        assertEquals(listOf("pro:monthly", "pro:yearly"), product.basePlans.map { it.storeId })
+        assertTrue(product.basePlans.none { it.isPrepaid })
+        assertEquals(RevFoxPeriod(RevFoxPeriodUnit.YEAR, 1), product.basePlans[1].billingPeriod)
     }
 
     @Test fun fieldsAreWiredThrough() {
-        val product = subscription().toPublic(emptySet()).single()
+        val product = subscription().subscription()
         assertEquals("Pro", product.title)
         assertEquals("Everything", product.description)
-        assertEquals(BigDecimal("9.99"), product.price)
-        assertEquals("$9.99", product.displayPrice)
-        assertEquals("USD", product.currencyCode)
+        assertNull(product.packageId)
+        val plan = product.basePlans.single()
+        assertEquals(usd("9.99", "$9.99"), plan.price)
+        assertEquals(RevFoxPeriod(RevFoxPeriodUnit.MONTH, 1), plan.billingPeriod)
+        assertNull(plan.packageId)
     }
 
     @Test fun wholePricesHaveNoExponent() {
-        val product = subscription(offers = listOf(basePlan("monthly", micros = 10_000_000))).toPublic(emptySet()).single()
-        assertEquals("10", product.price.toPlainString())
-        assertEquals(0, product.price.scale())
+        val plan = subscription(offers = listOf(basePlan("monthly", micros = 10_000_000))).subscription().basePlans.single()
+        assertEquals("10", plan.price.amount.toPlainString())
+        assertEquals(0, plan.price.amount.scale())
     }
 
-    @Test fun prepaidPlanIsNonRenewing() {
-        val prepaid = basePlan("prepaid").copy(phases = listOf(phase(5_000_000, mode = StorePricingPhase.NON_RECURRING)))
-        val product = subscription(offers = listOf(prepaid)).toPublic(emptySet()).single()
-        assertEquals(RevFoxProductKind.NON_RENEWABLE_SUBSCRIPTION, product.kind)
+    @Test fun prepaidPlan() {
+        val prepaid = basePlan("prepaid").copy(phases = listOf(phase(5_000_000, recurrence = NON_RECURRING)))
+        assertTrue(subscription(offers = listOf(prepaid)).subscription().basePlans.single().isPrepaid)
     }
 
-    @Test fun introductoryOfferIsMapped() {
-        val product = subscription(offers = listOf(basePlan("monthly"), trial("monthly"))).toPublic(emptySet()).single()
-        val offer = product.introductoryOffer!!
-        assertEquals("trial", offer.id)
-        assertEquals(RevFoxOfferKind.INTRODUCTORY, offer.kind)
-        assertEquals(RevFoxOfferPaymentMode.FREE_TRIAL, offer.paymentMode)
-        assertEquals(RevFoxSubscriptionPeriod(RevFoxPeriodUnit.WEEK, 1), offer.period)
-        assertEquals(1, offer.periodCount)
-        assertTrue(product.promotionalOffers.isEmpty())
-    }
-
-    @Test fun laterOffersArePromotional() {
-        val discount = StoreSubscriptionOffer(
-            basePlanId = "monthly",
-            offerId = "winback",
-            offerToken = "t",
-            tags = emptyList(),
-            phases = listOf(phase(4_990_000, mode = StorePricingPhase.FINITE_RECURRING, cycles = 3), phase(9_990_000)),
+    @Test fun offerCarriesEveryPhaseAndItsTags() {
+        val stepped = offer(
+            "monthly", "stepped", tags = listOf("intro", "winback"),
+            phases = listOf(
+                phase(0, "P1W", FINITE_RECURRING, cycles = 1),
+                phase(4_990_000, "P1M", FINITE_RECURRING, cycles = 3),
+                phase(9_990_000, "P1M", INFINITE_RECURRING),
+            ),
         )
-        val product = subscription(offers = listOf(basePlan("monthly"), trial("monthly"), discount))
-            .toPublic(emptySet()).single()
-        val promo = product.promotionalOffers.single()
-        assertEquals(RevFoxOfferKind.PROMOTIONAL, promo.kind)
-        assertEquals(RevFoxOfferPaymentMode.PAY_AS_YOU_GO, promo.paymentMode)
-        assertEquals(3, promo.periodCount)
+        val offer = subscription(offers = listOf(basePlan("monthly"), stepped)).subscription().basePlans.single().offers.single()
+        assertEquals("stepped", offer.id)
+        assertEquals(listOf("intro", "winback"), offer.tags)
+        assertEquals(
+            listOf(
+                RevFoxPricingPhase(usd("0", "$0"), RevFoxPeriod(RevFoxPeriodUnit.WEEK, 1), 1, RevFoxRecurrence.FINITE),
+                RevFoxPricingPhase(usd("4.99", "$4.99"), RevFoxPeriod(RevFoxPeriodUnit.MONTH, 1), 3, RevFoxRecurrence.FINITE),
+                RevFoxPricingPhase(usd("9.99", "$9.99"), RevFoxPeriod(RevFoxPeriodUnit.MONTH, 1), 0, RevFoxRecurrence.INFINITE),
+            ),
+            offer.phases,
+        )
+    }
+
+    @Test fun offersKeepPlayOrder() {
+        val discount = offer(
+            "monthly", "winback",
+            phases = listOf(phase(4_990_000, recurrence = FINITE_RECURRING, cycles = 3), phase(9_990_000)),
+        )
+        val upFront = offer(
+            "monthly", "upfront",
+            phases = listOf(phase(19_990_000, "P3M", NON_RECURRING, cycles = 1), phase(9_990_000)),
+        )
+        val plan = subscription(offers = listOf(basePlan("monthly"), trial("monthly"), discount, upFront))
+            .subscription().basePlans.single()
+        assertEquals(listOf("trial", "winback", "upfront"), plan.offers.map { it.id })
     }
 
     @Test fun offersStayWithTheirBasePlan() {
-        val products = subscription(offers = listOf(basePlan("monthly"), basePlan("yearly", "P1Y"), trial("yearly")))
-            .toPublic(emptySet())
-        assertNull(products.first { it.id == "pro:monthly" }.introductoryOffer)
-        assertEquals("trial", products.first { it.id == "pro:yearly" }.introductoryOffer?.id)
+        val plans = subscription(offers = listOf(basePlan("monthly"), basePlan("yearly", "P1Y"), trial("yearly")))
+            .subscription().basePlans
+        assertTrue(plans.first { it.id == "monthly" }.offers.isEmpty())
+        assertEquals(listOf("trial"), plans.first { it.id == "yearly" }.offers.map { it.id })
     }
 
     @Test fun ignoredOffersAreDropped() {
-        val product = subscription(offers = listOf(basePlan("monthly"), trial("monthly", tags = listOf(IGNORED_OFFER_TAG))))
-            .toPublic(emptySet()).single()
-        assertNull(product.introductoryOffer)
+        val plan = subscription(offers = listOf(basePlan("monthly"), trial("monthly", tags = listOf(IGNORED_OFFER_TAG))))
+            .subscription().basePlans.single()
+        assertTrue(plan.offers.isEmpty())
+    }
+
+    @Test fun offersFailingTheEligibilityFilterAreDropped() {
+        val product = subscription(
+            offers = listOf(
+                basePlan("monthly"),
+                offer("monthly", "single", phases = listOf(phase(0, "P1W", recurrence = NON_RECURRING))),
+                offer(
+                    "monthly", "forever",
+                    phases = listOf(
+                        phase(1_000_000, "P1M", recurrence = INFINITE_RECURRING),
+                        phase(9_990_000, "P1M", recurrence = INFINITE_RECURRING),
+                    ),
+                ),
+                offer("monthly", "unparsable", phases = listOf(phase(0, "P1W", FINITE_RECURRING, 1), phase(9_990_000, "P1M2W"))),
+            ),
+        ).toPublic(emptySet()) as RevFoxProduct.Subscription
+        assertTrue(product.basePlans.single().offers.isEmpty())
     }
 
     @Test fun oneTimeProducts() {
-        val details = StoreProductDetails(
-            productId = "coins",
-            type = StoreProductType.INAPP,
-            name = "Coins",
-            description = "",
-            oneTimeOffer = phase(990_000, period = "", mode = StorePricingPhase.NON_RECURRING),
-            subscriptionOffers = emptyList(),
-        )
-        assertEquals(RevFoxProductKind.NON_CONSUMABLE, details.toPublic(emptySet()).single().kind)
-        val consumable = details.toPublic(setOf("coins")).single()
-        assertEquals(RevFoxProductKind.CONSUMABLE, consumable.kind)
-        assertNull(consumable.subscriptionPeriod)
-        assertEquals("coins", consumable.id)
+        val product = oneTime().toPublic(emptySet()) as RevFoxProduct.OneTime
+        assertEquals("coins", product.id)
+        assertEquals("Coins", product.title)
+        assertEquals(usd("0.99", "$0.99"), product.price)
+        assertFalse(product.isConsumable)
+        assertTrue((oneTime().toPublic(setOf("coins")) as RevFoxProduct.OneTime).isConsumable)
     }
 
     @Test fun periods() {
-        assertEquals(RevFoxSubscriptionPeriod(RevFoxPeriodUnit.DAY, 3), parsePeriod("P3D"))
-        assertEquals(RevFoxSubscriptionPeriod(RevFoxPeriodUnit.MONTH, 6), parsePeriod("P6M"))
+        assertEquals(RevFoxPeriod(RevFoxPeriodUnit.DAY, 3), parsePeriod("P3D"))
+        assertEquals(RevFoxPeriod(RevFoxPeriodUnit.MONTH, 6), parsePeriod("P6M"))
         assertNull(parsePeriod(""))
         assertNull(parsePeriod("P1M2W"))
     }

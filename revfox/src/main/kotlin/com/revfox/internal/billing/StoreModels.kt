@@ -2,14 +2,14 @@ package com.revfox.internal.billing
 
 import android.app.Activity
 import com.android.billingclient.api.Purchase
-import com.revfox.RevFoxError
+import com.revfox.RevFoxException
 import kotlinx.coroutines.flow.Flow
 
 /**
  * The parts of a Play `Purchase` this SDK acts on.
  *
  * `Purchase` can only be built from Play's own JSON, so every decision that
- * depends on one — post it, finish it, derive benefits from it — would be
+ * depends on one — post it, complete it, derive benefits from it — would be
  * awkward to test against the concrete type. Everything below the public
  * surface works through this instead.
  */
@@ -89,7 +89,7 @@ internal data class StorePricingPhase(
 internal sealed interface StorePurchaseFlowResult {
     data class Purchased(val purchases: List<StorePurchase>) : StorePurchaseFlowResult
     data object Cancelled : StorePurchaseFlowResult
-    data class Failed(val error: RevFoxError) : StorePurchaseFlowResult
+    data class Failed(val error: RevFoxException) : StorePurchaseFlowResult
 }
 
 /**
@@ -104,7 +104,7 @@ internal interface StoreClient {
     val updates: Flow<List<StorePurchase>>
 
     /** Purchases nobody has acknowledged yet. This is the retry queue. */
-    suspend fun unfinished(): List<StorePurchase>
+    suspend fun uncompleted(): List<StorePurchase>
 
     /** What the customer currently owns, per Play. Pending payments excluded. */
     suspend fun ownedPurchases(): List<StorePurchase>
@@ -114,7 +114,7 @@ internal interface StoreClient {
      * be bought again. Never throws: a failure leaves it unacknowledged, and
      * Play reports it again on a later launch.
      */
-    suspend fun finish(purchase: StorePurchase, consume: Boolean)
+    suspend fun complete(purchase: StorePurchase, consume: Boolean)
 
     /** Ids are Play product ids; subscriptions and one-time products alike. */
     suspend fun productDetails(productIds: List<String>): List<StoreProductDetails>

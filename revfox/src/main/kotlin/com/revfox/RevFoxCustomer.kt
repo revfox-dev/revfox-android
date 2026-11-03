@@ -1,19 +1,20 @@
 package com.revfox
 
-import com.revfox.internal.DateAsMillisSerializer
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.Serializable
-import java.util.Date
+import kotlinx.serialization.json.JsonNames
 
 @Serializable
 public data class RevFoxCustomer(
     val id: String,
     val isAnonymous: Boolean,
     val benefits: List<String>,
-    val purchases: List<RevFoxPurchaseStatus>,
+    val purchases: List<RevFoxOwnedPurchase>,
 )
 
+@OptIn(ExperimentalSerializationApi::class)
 @Serializable
-public data class RevFoxPurchaseStatus(
+public data class RevFoxOwnedPurchase(
     val id: String,
     val productId: String,
     val store: String,
@@ -26,12 +27,11 @@ public data class RevFoxPurchaseStatus(
     val isActive: Boolean,
     val willRenew: Boolean,
     val inGracePeriod: Boolean,
-    val ownership: RevFoxOwnershipKind,
-    @Serializable(DateAsMillisSerializer::class) val purchasedAt: Date,
-    @Serializable(DateAsMillisSerializer::class) val renewedAt: Date?,
-    @Serializable(DateAsMillisSerializer::class) val expiresAt: Date?,
-    @Serializable(DateAsMillisSerializer::class) val unsubscribedAt: Date?,
-    @Serializable(DateAsMillisSerializer::class) val billingIssueDetectedAt: Date?,
+    @JsonNames("purchasedAt") val purchasedAtMillis: Long,
+    @JsonNames("renewedAt") val renewedAtMillis: Long?,
+    @JsonNames("expiresAt") val expiresAtMillis: Long?,
+    @JsonNames("unsubscribedAt") val unsubscribedAtMillis: Long?,
+    @JsonNames("billingIssueDetectedAt") val billingIssueDetectedAtMillis: Long?,
 )
 
 /**
@@ -53,11 +53,4 @@ public enum class RevFoxEnvironment {
             else -> SANDBOX
         }
     }
-}
-
-/** Kept for parity with the backend's vocabulary; Play has no family sharing. */
-@Serializable
-public enum class RevFoxOwnershipKind {
-    PURCHASED,
-    FAMILY_SHARED,
 }

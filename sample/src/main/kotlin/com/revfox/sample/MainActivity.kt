@@ -47,8 +47,11 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.lifecycleScope
+import com.revfox.RevFoxBasePlan
 import com.revfox.RevFoxEnvironment
 import com.revfox.RevFoxLogLevel
+import com.revfox.RevFoxOffer
+import com.revfox.RevFoxPeriod
 import com.revfox.RevFoxProduct
 import kotlinx.coroutines.launch
 import java.text.DateFormat
@@ -81,7 +84,7 @@ class MainActivity : ComponentActivity() {
         val launch = LaunchOptions(intent?.extras)
         launch["REVFOX_BASE_URL"]?.let { model.baseUrl = it }
         launch["REVFOX_API_KEY"]?.let { model.apiKey = it }
-        launch["REVFOX_CUSTOMER_ID"]?.let { model.customerId = it }
+        launch["REVFOX_CUSTOMER_ID"]?.let { model.configuredCustomerId = it }
         launch["REVFOX_PACKAGE_ID"]?.let { model.packageId = it }
         launch["REVFOX_LOG_LEVEL"]?.let { name ->
             RevFoxLogLevel.entries.firstOrNull { it.name.equals(name, ignoreCase = true) }
@@ -92,12 +95,16 @@ class MainActivity : ComponentActivity() {
             if (launch["REVFOX_RESET"] != null) model.resetLocalState()
             if (launch["REVFOX_AUTO_INITIALIZE"] != null) model.initialize()
             if (launch["REVFOX_AUTO_FETCH_PACKAGE"] != null) model.fetchPackage()
-            launch["REVFOX_AUTO_PURCHASE"]?.let { productId ->
-                val product = model.revFoxPackage?.products?.firstOrNull { it.id == productId }
-                if (product != null) {
-                    model.purchase(this@MainActivity, product)
-                } else {
-                    Log.w(TAG, "auto purchase: no product $productId in the loaded package")
+            launch["REVFOX_AUTO_PURCHASE"]?.let { storeId ->
+                val products = model.revFoxPackage?.products.orEmpty()
+                val oneTime = products.filterIsInstance<RevFoxProduct.OneTime>().firstOrNull { it.id == storeId }
+                val basePlan = products.filterIsInstance<RevFoxProduct.Subscription>()
+                    .flatMap { it.basePlans }
+                    .firstOrNull { it.storeId == storeId }
+                when {
+                    oneTime != null -> model.purchase(this@MainActivity, oneTime)
+                    basePlan != null -> model.purchase(this@MainActivity, basePlan)
+                    else -> Log.w(TAG, "auto purchase: no product or base plan $storeId in the loaded package")
                 }
             }
         }
@@ -142,7 +149,7 @@ private fun LazyListScope.configuration(model: ExampleViewModel) = item {
         ) { model.environment = it }
         Field("Base URL", model.baseUrl, KeyboardType.Uri) { model.baseUrl = it }
         Field("API key", model.apiKey) { model.apiKey = it }
-        Field("Customer ID", model.customerId, placeholder = "anonymous") { model.customerId = it }
+        Field("Customer ID", model.configuredCustomerId, placeholder = "anonymous") { model.configuredCustomerId = it }
     }
 }
 
@@ -164,7 +171,7 @@ private fun LazyListScope.status(model: ExampleViewModel) = item {
     Section("Status") {
         Mono(model.status)
         Labeled("isInitialized", model.isInitialized.toString())
-        Labeled("currentCustomerId", model.currentCustomerId ?: "—")
+        Labeled("customerId", model.customerId ?: "—")
     }
 }
 
@@ -194,28 +201,56 @@ private fun ProductRow(model: ExampleViewModel, product: RevFoxProduct) {
     val activity = LocalContext.current as Activity
     Card(modifier = Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Row {
-                Text(product.title, fontWeight = FontWeight.Bold)
-                Spacer(Modifier.weight(1f))
-                Text(product.displayPrice)
-            }
+            Text(product.title, fontWeight = FontWeight.Bold)
             Caption(product.id)
             if (product.description.isNotEmpty()) Caption(product.description)
-            product.subscriptionPeriod?.let { period ->
-                Caption("every ${period.value} ${period.unit.name.lowercase()}")
+            when (product) {
+                is RevFoxProduct.OneTime -> Button(
+                    onClick = { scope.launch { model.purchase(activity, product) } },
+                    enabled = model.purchasingProductId == null,
+                ) { Text("Buy ${product.price.formatted}") }
+                is RevFoxProduct.Subscription -> product.basePlans.forEach { basePlan ->
+                    BasePlanRow(model, basePlan)
+                }
             }
-            product.introductoryOffer?.let { offer ->
-                Caption(
-                    "intro: ${offer.paymentMode} · ${offer.periodCount}×${offer.period.value} " +
-                        offer.period.unit.name.lowercase(),
-                )
-            }
-            Button(
-                onClick = { scope.launch { model.purchase(activity, product) } },
-                enabled = model.purchasingProductId == null,
-            ) { Text("Buy ${product.displayPrice}") }
         }
     }
+}
+
+@Composable
+private fun BasePlanRow(model: ExampleViewModel, basePlan: RevFoxBasePlan) {
+    val scope = rememberCoroutineScope()
+    val activity = LocalContext.current as Activity
+    Column(Modifier.padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row {
+            Text(basePlan.id, fontWeight = FontWeight.Bold)
+            Spacer(Modifier.weight(1f))
+            Text("${basePlan.price.formatted} / ${basePlan.billingPeriod.describe()}")
+        }
+        Caption(basePlan.storeId + if (basePlan.isPrepaid) " · prepaid" else "")
+        Button(
+            onClick = { scope.launch { model.purchase(activity, basePlan) } },
+            enabled = model.purchasingProductId == null,
+        ) {
+            val first = basePlan.offers.firstOrNull()
+            Text(if (first == null) "Buy ${basePlan.price.formatted}" else "Buy (first eligible offer: ${first.id})")
+        }
+        basePlan.offers.forEach { offer ->
+            Caption("offer ${offer.id}${offer.tags.takeIf { it.isNotEmpty() }?.joinToString(prefix = " [", postfix = "]").orEmpty()}")
+            Caption(offer.describe())
+            Button(
+                onClick = { scope.launch { model.purchase(activity, basePlan, offer) } },
+                enabled = model.purchasingProductId == null,
+            ) { Text("Buy with ${offer.id}") }
+        }
+    }
+}
+
+private fun RevFoxPeriod.describe() = "$count ${unit.name.lowercase()}"
+
+private fun RevFoxOffer.describe() = phases.joinToString(" → ") { phase ->
+    "${phase.price.formatted} per ${phase.billingPeriod.describe()} · ${phase.recurrence.name.lowercase()}" +
+        if (phase.cycleCount > 0) " ×${phase.cycleCount}" else ""
 }
 
 private fun LazyListScope.restore(model: ExampleViewModel) = item {
@@ -240,13 +275,11 @@ private fun LazyListScope.customer(model: ExampleViewModel) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(purchase.productId, fontWeight = FontWeight.Bold)
                 Caption("${purchase.store} · active: ${purchase.isActive} · renews: ${purchase.willRenew}")
-                Caption("expires: ${purchase.expiresAt?.let(DateFormat.getDateTimeInstance()::format) ?: "never"}")
+                Caption("expires: ${purchase.expiresAtMillis?.let { DateFormat.getDateTimeInstance().format(it) } ?: "never"}")
             }
         }
     }
 }
-
-// region Form pieces
 
 @Composable
 private fun Section(
@@ -338,5 +371,3 @@ private fun <T> Picker(
         }
     }
 }
-
-// endregion

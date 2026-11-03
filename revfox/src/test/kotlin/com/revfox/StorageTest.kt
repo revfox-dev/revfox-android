@@ -1,34 +1,39 @@
 package com.revfox
 
-import com.revfox.internal.storage.PreferencesBenefitMapStore
-import com.revfox.internal.storage.PreferencesTransactionLedger
+import com.revfox.internal.storage.BenefitMap
+import com.revfox.internal.storage.PurchaseLedger
+import com.revfox.internal.storage.WriteBehindStore
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-class TransactionLedgerTest {
+class PurchaseLedgerTest {
 
     @Test fun pendingIsNotSynced() {
-        val ledger = PreferencesTransactionLedger(InMemoryStore())
+        val ledger = PurchaseLedger(InMemoryStore())
         ledger.markPending("t", "alice")
         assertFalse(ledger.entry("t")!!.isSynced)
     }
 
     @Test fun stateIsPersisted() {
         val store = InMemoryStore()
-        PreferencesTransactionLedger(store).apply {
+        PurchaseLedger(store).apply {
             markPending("t", "alice")
             markSynced("t")
         }
-        val reloaded = PreferencesTransactionLedger(store).entry("t")!!
+        val reloaded = PurchaseLedger(store).entry("t")!!
         assertEquals("alice", reloaded.customerId)
         assertTrue(reloaded.isSynced)
     }
 
     @Test fun pendingDoesNotClobberSynced() {
-        val ledger = PreferencesTransactionLedger(InMemoryStore())
+        val ledger = PurchaseLedger(InMemoryStore())
         ledger.markPending("t", "alice")
         ledger.markSynced("t")
         ledger.markPending("t", "alice")
@@ -36,7 +41,7 @@ class TransactionLedgerTest {
     }
 
     @Test fun differentCustomerResetsEntry() {
-        val ledger = PreferencesTransactionLedger(InMemoryStore())
+        val ledger = PurchaseLedger(InMemoryStore())
         ledger.markPending("t", "alice")
         ledger.markSynced("t")
         ledger.markPending("t", "bob")
@@ -46,11 +51,11 @@ class TransactionLedgerTest {
 
     @Test fun clearRemovesEntries() {
         val store = InMemoryStore()
-        val ledger = PreferencesTransactionLedger(store)
+        val ledger = PurchaseLedger(store)
         ledger.markPending("t", "alice")
         ledger.clear()
         assertNull(ledger.entry("t"))
-        assertNull(PreferencesTransactionLedger(store).entry("t"))
+        assertNull(PurchaseLedger(store).entry("t"))
     }
 }
 
@@ -58,33 +63,59 @@ class BenefitMapTest {
 
     @Test fun mapIsPersisted() {
         val store = InMemoryStore()
-        PreferencesBenefitMapStore(store).merge(mapOf("pro:monthly" to listOf("pro")))
-        assertEquals(listOf("pro"), PreferencesBenefitMapStore(store).benefits("pro:monthly"))
+        BenefitMap(store).merge(mapOf("pro:monthly" to listOf("pro")))
+        assertEquals(listOf("pro"), BenefitMap(store).benefits("pro:monthly"))
     }
 
     @Test fun emptyListDoesNotClobber() {
-        val map = PreferencesBenefitMapStore(InMemoryStore())
+        val map = BenefitMap(InMemoryStore())
         map.merge(mapOf("pro:monthly" to listOf("pro")))
         map.merge(mapOf("pro:monthly" to emptyList()))
         assertEquals(listOf("pro"), map.benefits("pro:monthly"))
     }
 
     @Test fun newValueWins() {
-        val map = PreferencesBenefitMapStore(InMemoryStore())
+        val map = BenefitMap(InMemoryStore())
         map.merge(mapOf("pro:monthly" to listOf("pro")))
         map.merge(mapOf("pro:monthly" to listOf("pro", "extra")))
         assertEquals(listOf("pro", "extra"), map.benefits("pro:monthly"))
     }
 
     @Test fun unknownProductIsEmpty() {
-        assertEquals(emptyList<String>(), PreferencesBenefitMapStore(InMemoryStore()).benefits("nope"))
+        assertEquals(emptyList<String>(), BenefitMap(InMemoryStore()).benefits("nope"))
     }
 
     /** Play names only the product; the backend names the base plan. */
     @Test fun bareProductFallsBackToItsBasePlans() {
-        val map = PreferencesBenefitMapStore(InMemoryStore())
+        val map = BenefitMap(InMemoryStore())
         map.merge(mapOf("pro:monthly" to listOf("pro"), "other:yearly" to listOf("other")))
         assertEquals(listOf("pro"), map.benefits("pro"))
         assertEquals(emptyList<String>(), map.benefits("pro:yearly"))
+    }
+}
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class WriteBehindStoreTest {
+
+    @Test fun readsSeeWritesBeforeDiskDoes() = runTest {
+        val disk = InMemoryStore().apply { write("k", "old") }
+        val store = WriteBehindStore(disk, backgroundScope, StandardTestDispatcher(testScheduler))
+        store.write("k", "new")
+        store.delete("gone")
+        assertEquals("new", store.read("k"))
+        assertEquals("old", disk.read("k"))
+        runCurrent()
+        assertEquals("new", disk.read("k"))
+    }
+
+    @Test fun flushWaitsForEveryEarlierWriteInOrder() = runTest {
+        val disk = InMemoryStore()
+        val store = WriteBehindStore(disk, backgroundScope, StandardTestDispatcher(testScheduler))
+        store.write("k", "1")
+        store.write("k", "2")
+        store.delete("k")
+        store.write("k", "3")
+        store.flush()
+        assertEquals("3", disk.read("k"))
     }
 }
