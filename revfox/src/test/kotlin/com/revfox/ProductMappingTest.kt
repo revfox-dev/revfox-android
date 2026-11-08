@@ -150,6 +150,38 @@ class ProductMappingTest {
         assertEquals(listOf("trial", "winback", "upfront"), plan.offers.map { it.id })
     }
 
+    @Test fun defaultOfferIsTheLongestFreeTrialInEitherOrder() {
+        val short = trial("monthly", "short")
+        val long = offer("monthly", "long", phases = listOf(phase(0, "P2W", FINITE_RECURRING, cycles = 1), phase(9_990_000)))
+        for (offers in listOf(listOf(short, long), listOf(long, short))) {
+            val plan = subscription(offers = listOf(basePlan("monthly")) + offers).subscription().basePlans.single()
+            assertEquals("long", plan.defaultOffer?.id)
+        }
+    }
+
+    @Test fun defaultOfferAmongEqualTrialsIsTheCheapestIntro() {
+        val pricey = offer(
+            "monthly", "pricey",
+            phases = listOf(phase(0, "P1W", FINITE_RECURRING, 1), phase(4_990_000, recurrence = FINITE_RECURRING, cycles = 3), phase(9_990_000)),
+        )
+        val cheap = offer(
+            "monthly", "cheap",
+            phases = listOf(phase(0, "P1W", FINITE_RECURRING, 1), phase(2_990_000, recurrence = FINITE_RECURRING, cycles = 3), phase(9_990_000)),
+        )
+        val plan = subscription(offers = listOf(basePlan("monthly"), pricey, cheap)).subscription().basePlans.single()
+        assertEquals("cheap", plan.defaultOffer?.id)
+    }
+
+    @Test fun anIgnoredOfferIsNeverTheDefault() {
+        val ignored = offer(
+            "monthly", "ignored", tags = listOf(IGNORED_OFFER_TAG),
+            phases = listOf(phase(0, "P1Y", FINITE_RECURRING, cycles = 1), phase(9_990_000)),
+        )
+        val plan = subscription(offers = listOf(basePlan("monthly"), ignored, trial("monthly"))).subscription().basePlans.single()
+        assertEquals("trial", plan.defaultOffer?.id)
+        assertNull(subscription().subscription().basePlans.single().defaultOffer)
+    }
+
     @Test fun offersStayWithTheirBasePlan() {
         val plans = subscription(offers = listOf(basePlan("monthly"), basePlan("yearly", "P1Y"), trial("yearly")))
             .subscription().basePlans

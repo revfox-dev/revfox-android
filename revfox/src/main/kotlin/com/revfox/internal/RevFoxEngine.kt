@@ -11,12 +11,16 @@ import com.revfox.RevFoxOffer
 import com.revfox.RevFoxPackage
 import com.revfox.RevFoxProduct
 import com.revfox.RevFoxPurchaseResult
+import com.revfox.RevFoxSubscriptionReplacement
 import com.revfox.PurchasesCompletedBy
 import com.revfox.internal.attributes.AttributeKey
 import com.revfox.internal.attributes.AttributeStore
+import com.revfox.internal.billing.StoreLaunchRequest
 import com.revfox.internal.billing.StoreProductDetails
 import com.revfox.internal.billing.StorePurchase
 import com.revfox.internal.billing.StorePurchaseFlowResult
+import com.revfox.internal.billing.StoreReplacement
+import com.revfox.internal.billing.defaultOfferFor
 import com.revfox.internal.billing.offersFor
 import com.revfox.internal.billing.toPublic
 import com.revfox.internal.networking.networkFailure
@@ -136,6 +140,13 @@ internal class RevFoxEngine(
         scope.launch { observer.replayUncompleted() }
         dependencies.foreground.observe(::refreshCustomer)
         if (collectsIdentifiersOnStart) collectDeviceIdentifiers()
+        if (configuration.showInAppMessagesAutomatically) dependencies.activities.nextResumed(::showInAppMessages)
+    }
+
+    fun showInAppMessages(activity: Activity) {
+        // The customer fixed their payment in Play's message; the backend
+        // hears about it from Play, and the billing issue should clear here.
+        dependencies.storeClient.showInAppMessages(activity, onStatusUpdated = ::refreshCustomer)
     }
 
     suspend fun setCustomer(id: String): RevFoxCustomer {
@@ -249,12 +260,14 @@ internal class RevFoxEngine(
         activity: Activity,
         product: RevFoxProduct.OneTime,
         obfuscatedAccountId: String?,
+        isPersonalizedPrice: Boolean,
     ): RevFoxPurchaseResult = launchPurchase(
         activity,
         playId = product.id,
         storeId = product.id,
         packageId = product.packageId,
         obfuscatedAccountId = obfuscatedAccountId,
+        isPersonalizedPrice = isPersonalizedPrice,
     ) { null }
 
     suspend fun purchase(
@@ -262,6 +275,8 @@ internal class RevFoxEngine(
         basePlan: RevFoxBasePlan,
         offer: RevFoxOffer?,
         obfuscatedAccountId: String?,
+        isPersonalizedPrice: Boolean,
+        replacing: RevFoxSubscriptionReplacement?,
     ): RevFoxPurchaseResult {
         val storeId = basePlan.storeId
         val offerNotFound = { offerId: String ->
@@ -278,6 +293,8 @@ internal class RevFoxEngine(
             storeId = storeId,
             packageId = basePlan.packageId,
             obfuscatedAccountId = obfuscatedAccountId,
+            isPersonalizedPrice = isPersonalizedPrice,
+            replacing = replacing,
         ) { details ->
             if (offer != null && basePlan.offers.none { it.id == offer.id }) throw offerNotFound(offer.id)
             val base = details.subscriptionOffers.firstOrNull { it.basePlanId == basePlan.id && it.offerId == null }
@@ -287,11 +304,10 @@ internal class RevFoxEngine(
                     productId = storeId,
                 )
             // Tokens come from what Play says now; the plan may have been fetched long ago.
-            val offers = details.offersFor(basePlan.id)
             val chosen = if (offer != null) {
-                offers.firstOrNull { it.offerId == offer.id } ?: throw offerNotFound(offer.id)
+                details.offersFor(basePlan.id).firstOrNull { it.offerId == offer.id } ?: throw offerNotFound(offer.id)
             } else {
-                offers.firstOrNull() ?: base
+                details.defaultOfferFor(basePlan.id) ?: base
             }
             chosen.offerToken
         }
@@ -307,6 +323,8 @@ internal class RevFoxEngine(
         storeId: String,
         packageId: String?,
         obfuscatedAccountId: String?,
+        isPersonalizedPrice: Boolean,
+        replacing: RevFoxSubscriptionReplacement? = null,
         offerToken: (StoreProductDetails) -> String?,
     ): RevFoxPurchaseResult {
         val context = currentContext()
@@ -328,6 +346,7 @@ internal class RevFoxEngine(
                 productId = storeId,
             )
         val token = offerToken(details)
+        val replacement = replacing?.let { oldSubscription(it) }
 
         // An anonymous id is generated as a bare UUID so it can travel to Play
         // here, which is what lets a purchase be matched back to this install.
@@ -338,7 +357,13 @@ internal class RevFoxEngine(
         // the purchase is matched to nobody.
         store.flush()
 
-        return when (val result = storeClient.launchPurchase(activity, details, token, accountId)) {
+        val request = StoreLaunchRequest(
+            offerToken = token,
+            obfuscatedAccountId = accountId,
+            isPersonalizedPrice = isPersonalizedPrice,
+            replacement = replacement,
+        )
+        return when (val result = storeClient.launchPurchase(activity, details, request)) {
             StorePurchaseFlowResult.Cancelled -> RevFoxPurchaseResult.UserCancelled
 
             is StorePurchaseFlowResult.Failed -> throw result.error.forProduct(storeId)
@@ -360,6 +385,18 @@ internal class RevFoxEngine(
                 }
             }
         }
+    }
+
+    /** Play replaces a subscription by its purchase token, which only the device holds. */
+    private suspend fun oldSubscription(replacing: RevFoxSubscriptionReplacement): StoreReplacement {
+        val oldPlayId = replacing.oldProductId.substringBefore(':')
+        val owned = dependencies.storeClient.ownedPurchases().firstOrNull { it.playProductId == oldPlayId }
+            ?: throw RevFoxException(
+                RevFoxErrorCode.OLD_SUBSCRIPTION_NOT_FOUND,
+                "This Google account has no subscription \"${replacing.oldProductId}\" to replace.",
+                productId = replacing.oldProductId,
+            )
+        return StoreReplacement(oldPlayId, owned.purchaseToken, replacing.mode)
     }
 
     suspend fun syncPurchase(purchase: Purchase): RevFoxCustomer {

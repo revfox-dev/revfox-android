@@ -2,7 +2,9 @@ package com.revfox
 
 import android.app.Activity
 import com.revfox.internal.attributes.AttributeKey
+import com.revfox.internal.billing.StorePricingPhase.Companion.FINITE_RECURRING
 import com.revfox.internal.billing.StorePurchaseFlowResult
+import com.revfox.internal.billing.StoreReplacement
 import com.revfox.internal.sha256
 import com.revfox.internal.storage.StorageKeys
 import kotlinx.coroutines.CoroutineStart
@@ -491,6 +493,15 @@ class PurchaseTest {
         assertEquals(listOf("token-1" to false), h.storeClient.completed)
     }
 
+    @Test fun purchaseAppliesTheMostValuableOfferNotPlaysFirst() = runTest {
+        val h = harness()
+        val long = offer("monthly", "long", phases = listOf(phase(0, "P2W", FINITE_RECURRING, cycles = 1), phase(9_990_000)))
+        h.storeClient.products = listOf(subscription(offers = listOf(basePlan("monthly"), trial("monthly"), long)))
+        launched(h)
+        RevFox.purchase(activity, monthly())
+        assertEquals("token-monthly-long", h.storeClient.launches.single().second)
+    }
+
     @Test fun purchaseWithoutOffersUsesTheBasePlan() = runTest {
         val h = harness()
         h.storeClient.products = listOf(subscription())
@@ -608,6 +619,83 @@ class PurchaseTest {
         val offer = plan.offers.first().copy(id = "gone")
         expectError(RevFoxErrorCode.OFFER_NOT_FOUND) { RevFox.purchase(activity, plan, offer) }
         assertTrue(h.storeClient.launches.isEmpty())
+    }
+
+    @Test fun personalizedPriceReachesPlay() = runTest {
+        val h = harness()
+        h.storeClient.products += oneTime()
+        launched(h)
+        RevFox.purchase(activity, monthly(), isPersonalizedPrice = true)
+        RevFox.purchase(activity, RevFox.fetchProducts(listOf("coins")).single() as RevFoxProduct.OneTime)
+        assertEquals(listOf(true, false), h.storeClient.launchRequests.map { it.isPersonalizedPrice })
+    }
+
+    @Test fun replacementPassesTheOldTokenAndEachMode() = runTest {
+        val h = harness()
+        h.storeClient.products += subscription(id = "basic")
+        h.storeClient.owned = listOf(storePurchase(token = "old-token", productId = "basic"))
+        launched(h, configuration(customerId = "alice"))
+        for (mode in RevFoxReplacementMode.entries) {
+            RevFox.purchase(
+                activity, monthly(), obfuscatedAccountId = "account-7",
+                replacing = RevFoxSubscriptionReplacement("basic:monthly", mode),
+            )
+        }
+        assertEquals(
+            RevFoxReplacementMode.entries.map { StoreReplacement("basic", "old-token", it) },
+            h.storeClient.launchRequests.map { it.replacement },
+        )
+        assertTrue(h.storeClient.launchRequests.all { it.obfuscatedAccountId == "account-7" })
+    }
+
+    @Test fun switchingBasePlanWithinOneSubscriptionReplacesIt() = runTest {
+        val h = harness()
+        h.storeClient.products = listOf(subscription(offers = listOf(basePlan("monthly"), basePlan("yearly", "P1Y"))))
+        h.storeClient.owned = listOf(storePurchase(token = "monthly-token", productId = "pro"))
+        h.storeClient.launchResult = StorePurchaseFlowResult.Purchased(listOf(storePurchase(token = "yearly-token", orderId = "GPA.yearly-token")))
+        launched(h)
+        val yearly = (RevFox.fetchProducts(listOf("pro:yearly")).single() as RevFoxProduct.Subscription).basePlans.single()
+
+        val result = RevFox.purchase(
+            activity, yearly,
+            replacing = RevFoxSubscriptionReplacement("pro:monthly", RevFoxReplacementMode.DEFERRED),
+        )
+
+        assertTrue(result is RevFoxPurchaseResult.Success)
+        assertEquals("monthly-token", h.storeClient.launchRequests.single().replacement?.oldPurchaseToken)
+        // A replacement is a new purchase in Play's eyes, deferred or not, and must be acknowledged.
+        assertEquals(listOf("yearly-token" to false), h.storeClient.completed)
+    }
+
+    @Test fun replacingASubscriptionThisAccountDoesNotOwnThrows() = runTest {
+        val h = harness()
+        launched(h)
+        expectError(RevFoxErrorCode.OLD_SUBSCRIPTION_NOT_FOUND) {
+            RevFox.purchase(activity, monthly(), replacing = RevFoxSubscriptionReplacement("basic", RevFoxReplacementMode.CHARGE_FULL_PRICE))
+        }
+        assertTrue(h.storeClient.launches.isEmpty())
+    }
+
+    @Test fun inAppMessagesShowOnTheFirstResumedActivity() = runTest {
+        val h = harness()
+        launched(h)
+        runCurrent()
+        val calls = h.backend.customerCalls.size
+
+        h.activities.resume(activity)
+        assertEquals(listOf(activity), h.storeClient.inAppMessageActivities)
+
+        h.storeClient.inAppMessageStatusUpdated!!.invoke()
+        runCurrent()
+        assertEquals(calls + 1, h.backend.customerCalls.size)
+    }
+
+    @Test fun inAppMessagesCanBeLeftToTheApp() = runTest {
+        val h = harness()
+        launched(h, configuration().copy(showInAppMessagesAutomatically = false))
+        assertFalse(h.activities.isWaiting)
+        RevFox.showInAppMessages(activity)
+        assertEquals(listOf(activity), h.storeClient.inAppMessageActivities)
     }
 
     @Test fun myAppModeRefusesToPurchase() = runTest {
