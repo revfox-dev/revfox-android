@@ -109,6 +109,8 @@ internal class OfflineCustomerBuilder(private val benefitMap: BenefitMap) {
             periodType = previous?.periodType ?: RevFoxPeriodType.NORMAL,
             managementUrl = previous?.managementUrl
                 ?: PLAY_SUBSCRIPTIONS_URL.takeIf { purchase.isAutoRenewing || ':' in productId },
+            // A change the backend reported is pending while the subscription is on the same plan.
+            pendingProductId = previous?.pendingProductId?.takeIf { previous.productId == productId },
         )
     }
 }

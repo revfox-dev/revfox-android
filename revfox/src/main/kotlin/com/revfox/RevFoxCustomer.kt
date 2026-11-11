@@ -48,6 +48,13 @@ public data class RevFoxOwnedPurchase(
      * subscription bought on iOS links to the App Store.
      */
     val managementUrl: String? = null,
+    /**
+     * The product a subscription that will renew changes to at the end of its
+     * period, or `null` without a scheduled change: a deferred Google Play
+     * plan change (`productId:basePlanId`), or an App Store downgrade. Once
+     * the change takes effect, [productId] is the new product.
+     */
+    val pendingProductId: String? = null,
 )
 
 /** The pricing phase of a purchase's latest period. */

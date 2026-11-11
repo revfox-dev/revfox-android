@@ -83,6 +83,7 @@ internal data class PurchaseStatusResponse(
     @SerialName("grace_period_expires_at_ms") val gracePeriodExpiresAtMs: Long? = null,
     @SerialName("period_type") val periodType: String? = null,
     @SerialName("management_url") val managementUrl: String? = null,
+    @SerialName("pending_product_id") val pendingProductId: String? = null,
 )
 
 @Serializable

@@ -40,6 +40,7 @@ internal fun PurchaseStatusResponse.toPublic(): RevFoxOwnedPurchase = RevFoxOwne
     gracePeriodExpiresAtMillis = gracePeriodExpiresAtMs,
     periodType = RevFoxPeriodType.fromBackend(periodType),
     managementUrl = managementUrl,
+    pendingProductId = pendingProductId,
 )
 
 internal fun TransactionResponse.toPublic(purchaseToken: String): RevFoxPurchase = RevFoxPurchase(

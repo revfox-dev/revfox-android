@@ -19,8 +19,9 @@ class PurchaseStatusFieldsTest {
         val purchase = status(
             """{"id": "GPA.1", "store": "PLAY_STORE", "product_id": "pro:monthly", "is_active": true, "will_renew": true,
                "in_grace_period": true, "purchased_at_ms": 1000, "grace_period_expires_at_ms": 3000, "period_type": "INTRO",
-               "management_url": "https://play.google.com/store/account/subscriptions"}""",
+               "management_url": "https://play.google.com/store/account/subscriptions", "pending_product_id": "pro:yearly"}""",
         )
+        assertEquals("pro:yearly", purchase.pendingProductId)
         assertEquals(RevFoxPeriodType.INTRO, purchase.periodType)
         assertEquals("https://play.google.com/store/account/subscriptions", purchase.managementUrl)
         assertEquals(3000L, purchase.gracePeriodExpiresAtMillis)
@@ -31,6 +32,7 @@ class PurchaseStatusFieldsTest {
         assertEquals(RevFoxPeriodType.NORMAL, old.periodType)
         assertNull(old.managementUrl)
         assertNull(old.gracePeriodExpiresAtMillis)
+        assertNull(old.pendingProductId)
         val unknown = status(
             """{"id": "1", "store": "APP_STORE", "product_id": "pro", "is_active": true, "will_renew": true, "in_grace_period": false,
                "period_type": "SOMETHING_NEW", "management_url": null}""",
@@ -46,7 +48,8 @@ class PurchaseStatusFieldsTest {
         val purchase = storageJson.decodeFromString(RevFoxCustomer.serializer(), cached).purchases.single()
         assertEquals(RevFoxPeriodType.NORMAL, purchase.periodType)
         assertNull(purchase.managementUrl)
-        val roundTrip = purchase.copy(periodType = RevFoxPeriodType.TRIAL, managementUrl = "https://example.com", gracePeriodExpiresAtMillis = 5)
+        assertNull(purchase.pendingProductId)
+        val roundTrip = purchase.copy(periodType = RevFoxPeriodType.TRIAL, managementUrl = "https://example.com", gracePeriodExpiresAtMillis = 5, pendingProductId = "pro:yearly")
         assertEquals(roundTrip, storageJson.decodeFromString(RevFoxOwnedPurchase.serializer(), storageJson.encodeToString(RevFoxOwnedPurchase.serializer(), roundTrip)))
     }
 
@@ -58,6 +61,7 @@ class PurchaseStatusFieldsTest {
             benefits = listOf("pro"), isActive = true, willRenew = true, inGracePeriod = false, purchasedAtMillis = 0,
             renewedAtMillis = null, expiresAtMillis = 10, unsubscribedAtMillis = null, billingIssueDetectedAtMillis = null,
             periodType = RevFoxPeriodType.TRIAL, managementUrl = "https://play.google.com/store/account/subscriptions",
+            pendingProductId = "pro:yearly",
         )
         val customer = OfflineCustomerBuilder(benefitMap).build(
             "alice", false, RevFoxEnvironment.PRODUCTION,
@@ -67,6 +71,7 @@ class PurchaseStatusFieldsTest {
         val monthly = customer.purchases.single { it.productId == "pro:monthly" }
         val lifetime = customer.purchases.single { it.productId == "lifetime" }
         assertEquals(RevFoxPeriodType.TRIAL, monthly.periodType)
+        assertEquals("pro:yearly", monthly.pendingProductId)
         assertEquals("https://play.google.com/store/account/subscriptions", monthly.managementUrl)
         assertEquals(RevFoxPeriodType.NORMAL, lifetime.periodType)
         assertNull(lifetime.managementUrl)
