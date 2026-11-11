@@ -232,6 +232,13 @@ internal class RevFoxEngine(
         return pkg.toPublic(fetchProducts(pkg.storeIds.orEmpty()))
     }
 
+    suspend fun isEligibleForIntroOffer(basePlan: RevFoxBasePlan): Boolean {
+        // Play lists only the offers the customer is eligible for, as of now.
+        val current = fetchProducts(listOf(basePlan.storeId)).firstOrNull() as? RevFoxProduct.Subscription
+            ?: return false
+        return current.basePlans.any { it.id == basePlan.id && it.offers.any { offer -> offer.phases.size > 1 } }
+    }
+
     suspend fun fetchPackages(): RevFoxPackages {
         val response = dependencies.backendClient.sendPackagesEvent(emptyList())
         response.benefitsByProduct?.let(benefitMap::merge)

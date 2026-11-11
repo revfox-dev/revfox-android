@@ -189,6 +189,16 @@ public object RevFox {
     public suspend fun fetchPackages(): RevFoxPackages = requireEngine().fetchPackages()
 
     /**
+     * Whether this customer can get an introductory offer on [basePlan] right
+     * now: an offer with a free trial or a discounted price before the base
+     * price. Play only lists the offers a customer is eligible for, so the
+     * base plan's [RevFoxBasePlan.offers] already say this when fetched; this
+     * asks Play again, such as after a purchase.
+     */
+    public suspend fun isEligibleForIntroOffer(basePlan: RevFoxBasePlan): Boolean =
+        requireEngine().isEligibleForIntroOffer(basePlan)
+
+    /**
      * Fetches products from Google Play, one per Play product id, in the order
      * of [ids]. Ids the store does not know about are dropped.
      *
