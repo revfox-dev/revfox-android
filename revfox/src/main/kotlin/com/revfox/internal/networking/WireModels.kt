@@ -80,6 +80,9 @@ internal data class PurchaseStatusResponse(
     @SerialName("expires_at_ms") val expiresAtMs: Long? = null,
     @SerialName("unsubscribed_at_ms") val unsubscribedAtMs: Long? = null,
     @SerialName("billing_issue_detected_at_ms") val billingIssueDetectedAtMs: Long? = null,
+    @SerialName("grace_period_expires_at_ms") val gracePeriodExpiresAtMs: Long? = null,
+    @SerialName("period_type") val periodType: String? = null,
+    @SerialName("management_url") val managementUrl: String? = null,
 )
 
 @Serializable

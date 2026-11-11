@@ -3,12 +3,16 @@ package com.revfox.internal.purchases
 import com.revfox.RevFoxCustomer
 import com.revfox.RevFoxEnvironment
 import com.revfox.RevFoxOwnedPurchase
+import com.revfox.RevFoxPeriodType
 import com.revfox.RevFoxPurchase
 import com.revfox.internal.billing.StorePurchase
 import com.revfox.internal.storage.BenefitMap
 
 /** Matches the value the backend reports for Play purchases. */
 internal const val PLAY_STORE_DISPLAY = "PLAY_STORE"
+
+/** The Play page where customers manage their subscriptions, as the backend reports it. */
+internal const val PLAY_SUBSCRIPTIONS_URL = "https://play.google.com/store/account/subscriptions"
 
 /**
  * Describes the customer from what the device alone can prove.
@@ -100,6 +104,11 @@ internal class OfflineCustomerBuilder(private val benefitMap: BenefitMap) {
             expiresAtMillis = previous?.expiresAtMillis,
             unsubscribedAtMillis = previous?.unsubscribedAtMillis,
             billingIssueDetectedAtMillis = previous?.billingIssueDetectedAtMillis,
+            gracePeriodExpiresAtMillis = previous?.gracePeriodExpiresAtMillis,
+            // Play does not tell the device which offer phase a purchase is in.
+            periodType = previous?.periodType ?: RevFoxPeriodType.NORMAL,
+            managementUrl = previous?.managementUrl
+                ?: PLAY_SUBSCRIPTIONS_URL.takeIf { purchase.isAutoRenewing || ':' in productId },
         )
     }
 }

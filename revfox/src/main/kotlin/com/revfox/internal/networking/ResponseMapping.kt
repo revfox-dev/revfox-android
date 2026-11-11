@@ -3,6 +3,7 @@ package com.revfox.internal.networking
 import com.revfox.RevFoxCustomer
 import com.revfox.RevFoxEnvironment
 import com.revfox.RevFoxOwnedPurchase
+import com.revfox.RevFoxPeriodType
 import com.revfox.RevFoxPurchase
 import java.math.BigDecimal
 
@@ -36,6 +37,9 @@ internal fun PurchaseStatusResponse.toPublic(): RevFoxOwnedPurchase = RevFoxOwne
     expiresAtMillis = expiresAtMs,
     unsubscribedAtMillis = unsubscribedAtMs,
     billingIssueDetectedAtMillis = billingIssueDetectedAtMs,
+    gracePeriodExpiresAtMillis = gracePeriodExpiresAtMs,
+    periodType = RevFoxPeriodType.fromBackend(periodType),
+    managementUrl = managementUrl,
 )
 
 internal fun TransactionResponse.toPublic(purchaseToken: String): RevFoxPurchase = RevFoxPurchase(

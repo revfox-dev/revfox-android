@@ -295,13 +295,14 @@ internal fun storePurchase(
     isAcknowledged: Boolean = false,
     isPending: Boolean = false,
     accountId: String? = null,
+    isAutoRenewing: Boolean = true,
 ) = StorePurchase(
     purchaseToken = token,
     orderId = orderId,
     productId = productId,
     purchaseTime = 1_000,
     isAcknowledged = isAcknowledged,
-    isAutoRenewing = true,
+    isAutoRenewing = isAutoRenewing,
     isPending = isPending,
     obfuscatedAccountId = accountId,
 )

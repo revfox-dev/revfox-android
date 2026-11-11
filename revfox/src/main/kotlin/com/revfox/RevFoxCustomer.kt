@@ -32,7 +32,52 @@ public data class RevFoxOwnedPurchase(
     @JsonNames("expiresAt") val expiresAtMillis: Long?,
     @JsonNames("unsubscribedAt") val unsubscribedAtMillis: Long?,
     @JsonNames("billingIssueDetectedAt") val billingIssueDetectedAtMillis: Long?,
+    /**
+     * When the grace period of a failed renewal ends, while [inGracePeriod] is
+     * true. The customer keeps access until then.
+     */
+    val gracePeriodExpiresAtMillis: Long? = null,
+    /**
+     * The pricing phase of the latest period: a free trial, an introductory
+     * price, a promotional offer, a prepaid plan, or full price.
+     */
+    val periodType: RevFoxPeriodType = RevFoxPeriodType.NORMAL,
+    /**
+     * The store page where the customer manages the subscription, or `null`
+     * for a one-time purchase or access granted from the RevFox panel. A
+     * subscription bought on iOS links to the App Store.
+     */
+    val managementUrl: String? = null,
 )
+
+/** The pricing phase of a purchase's latest period. */
+@Serializable
+public enum class RevFoxPeriodType {
+    /** Full price, or a one-time purchase. */
+    NORMAL,
+
+    /** A free trial. */
+    TRIAL,
+
+    /** An introductory price. */
+    INTRO,
+
+    /**
+     * A promotional offer or offer code, or access granted from the RevFox
+     * panel or server API.
+     */
+    PROMOTIONAL,
+
+    /** A prepaid plan. */
+    PREPAID,
+    ;
+
+    internal companion object {
+        /** A value this SDK does not know yet is treated as full price. */
+        fun fromBackend(value: String?): RevFoxPeriodType =
+            entries.firstOrNull { it.name == value?.uppercase() } ?: NORMAL
+    }
+}
 
 /**
  * Which Play environment a purchase was made against.
