@@ -81,8 +81,8 @@ RevFox.initialize(
 Fetch what you sell, and sell it:
 
 ```kotlin
-val pkg = RevFox.fetchPackage("default")
-val product = pkg.products.first() as RevFoxProduct.Subscription
+val pkg = RevFox.fetchPackages().current ?: RevFox.fetchPackage("default")
+val product = pkg.monthly as RevFoxProduct.Subscription
 val basePlan = product.basePlans.first()
 
 when (val result = RevFox.purchase(activity, basePlan, basePlan.offers.firstOrNull())) {
@@ -136,8 +136,11 @@ RevFox.attributes.setAdjustId(adjustId)
 
 ## Products, base plans and offers
 
-`fetchPackage(id)` resolves a package you set up in the dashboard; `fetchProducts(ids)` fetches
-Play product ids directly. Titles, prices and offers always come from Play.
+`fetchPackages()` returns every package you set up in the dashboard and the current one;
+`fetchPackage(id)` resolves one package; `fetchProducts(ids)` fetches Play product ids directly.
+Titles, prices and offers always come from Play. A package's `monthly`, `annual` and the other
+type shorthands, or `product(type)` and `product(identifier)`, return the product linked to that
+type, with only its base plans.
 
 - `RevFoxProduct.OneTime` has a `price` and `isConsumable`.
 - `RevFoxProduct.Subscription` has `basePlans`.

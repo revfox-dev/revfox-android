@@ -137,6 +137,8 @@ internal data class PackagesResponse(
     @SerialName("success") val success: Boolean = false,
     @SerialName("event_type") val eventType: String = "",
     @SerialName("packages") val packages: List<PackageResponse>? = null,
+    /** Set when every package was asked for and the project has a current one. */
+    @SerialName("currentPackageIdentifier") val currentPackageIdentifier: String? = null,
     /**
      * Which benefits each store product grants. Optional because the backend
      * does not send it yet — until it does, the benefit map is filled in from
@@ -150,6 +152,16 @@ internal data class PackagesResponse(
 internal data class PackageResponse(
     @SerialName("packageIdentifier") val packageIdentifier: String,
     @SerialName("packageDisplayName") val packageDisplayName: String? = null,
+    @SerialName("storeIds") val storeIds: List<String>? = null,
+    @SerialName("metadata") val metadata: Map<String, String>? = null,
+    @SerialName("products") val products: List<PackageProductResponse>? = null,
+)
+
+@Serializable
+internal data class PackageProductResponse(
+    @SerialName("identifier") val identifier: String,
+    @SerialName("type") val type: String? = null,
+    @SerialName("displayName") val displayName: String? = null,
     @SerialName("storeIds") val storeIds: List<String>? = null,
 )
 

@@ -9,6 +9,9 @@ import com.revfox.RevFoxErrorCode
 import com.revfox.RevFoxException
 import com.revfox.RevFoxOffer
 import com.revfox.RevFoxPackage
+import com.revfox.RevFoxPackageProduct
+import com.revfox.RevFoxPackageProductType
+import com.revfox.RevFoxPackages
 import com.revfox.RevFoxProduct
 import com.revfox.RevFoxPurchaseResult
 import com.revfox.RevFoxSubscriptionReplacement
@@ -23,6 +26,7 @@ import com.revfox.internal.billing.StoreReplacement
 import com.revfox.internal.billing.defaultOfferFor
 import com.revfox.internal.billing.offersFor
 import com.revfox.internal.billing.toPublic
+import com.revfox.internal.networking.PackageResponse
 import com.revfox.internal.networking.networkFailure
 import com.revfox.internal.networking.toPublic
 import com.revfox.internal.purchases.OfflineCustomerBuilder
@@ -225,11 +229,21 @@ internal class RevFoxEngine(
         val pkg = response.packages.orEmpty().firstOrNull { it.packageIdentifier == id }
             ?: throw RevFoxException(RevFoxErrorCode.PACKAGE_NOT_FOUND, "No package \"$id\" is configured for this app and store.")
 
-        return RevFoxPackage(
-            id = pkg.packageIdentifier,
-            displayName = pkg.packageDisplayName,
-            products = fetchProducts(pkg.storeIds.orEmpty()).map { it.inPackage(pkg.packageIdentifier) },
-        )
+        return pkg.toPublic(fetchProducts(pkg.storeIds.orEmpty()))
+    }
+
+    suspend fun fetchPackages(): RevFoxPackages {
+        val response = dependencies.backendClient.sendPackagesEvent(emptyList())
+        response.benefitsByProduct?.let(benefitMap::merge)
+
+        val packages = response.packages.orEmpty()
+        // One Play request for every package's products; each package then
+        // keeps the base plans it names.
+        val products = fetchProducts(packages.flatMap { it.storeIds.orEmpty() }.distinct())
+        val all = packages.associate { pkg ->
+            pkg.packageIdentifier to pkg.toPublic(narrow(products, pkg.storeIds.orEmpty()))
+        }
+        return RevFoxPackages(current = response.currentPackageIdentifier?.let(all::get), all = all)
     }
 
     suspend fun fetchProducts(ids: List<String>): List<RevFoxProduct> {
@@ -237,23 +251,8 @@ internal class RevFoxEngine(
 
         val available = dependencies.storeClient.productDetails(ids.map { it.substringBefore(':') })
             .mapNotNull { it.toPublic(configuration.consumableProductIds) }
-            .associateBy { it.id }
 
-        val selected = LinkedHashMap<String, RevFoxProduct>()
-        for (id in ids) {
-            val playId = id.substringBefore(':')
-            val basePlanId = if (':' in id) id.substringAfter(':') else null
-            selected[playId] = when (val product = available[playId] ?: continue) {
-                is RevFoxProduct.OneTime -> product.takeIf { basePlanId == null } ?: continue
-                is RevFoxProduct.Subscription -> {
-                    val requested = product.basePlans.filter { basePlanId == null || it.id == basePlanId }
-                    if (requested.isEmpty()) continue
-                    val earlier = (selected[playId] as RevFoxProduct.Subscription?)?.basePlans.orEmpty()
-                    product.copy(basePlans = (earlier + requested).distinctBy { it.id })
-                }
-            }
-        }
-        return selected.values.toList()
+        return narrow(available, ids)
     }
 
     suspend fun purchase(
@@ -658,6 +657,44 @@ internal class RevFoxEngine(
 
         customerState.value = null
     }
+}
+
+private fun PackageResponse.toPublic(products: List<RevFoxProduct>) = RevFoxPackage(
+    id = packageIdentifier,
+    displayName = packageDisplayName,
+    products = products.map { it.inPackage(packageIdentifier) },
+    metadata = metadata.orEmpty(),
+    packageProducts = this.products.orEmpty().map {
+        RevFoxPackageProduct(
+            identifier = it.identifier,
+            type = RevFoxPackageProductType.fromBackend(it.type),
+            displayName = it.displayName,
+            storeIds = it.storeIds.orEmpty(),
+        )
+    },
+)
+
+/**
+ * The products and base plans [ids] name, in their order: a subscription id
+ * alone names every base plan, `productId:basePlanId` one of them.
+ */
+private fun narrow(products: List<RevFoxProduct>, ids: List<String>): List<RevFoxProduct> {
+    val byId = products.associateBy { it.id }
+    val selected = LinkedHashMap<String, RevFoxProduct>()
+    for (id in ids) {
+        val playId = id.substringBefore(':')
+        val basePlanId = if (':' in id) id.substringAfter(':') else null
+        selected[playId] = when (val product = byId[playId] ?: continue) {
+            is RevFoxProduct.OneTime -> product.takeIf { basePlanId == null } ?: continue
+            is RevFoxProduct.Subscription -> {
+                val requested = product.basePlans.filter { basePlanId == null || it.id == basePlanId }
+                if (requested.isEmpty()) continue
+                val earlier = (selected[playId] as RevFoxProduct.Subscription?)?.basePlans.orEmpty()
+                product.copy(basePlans = (earlier + requested).distinctBy { it.id })
+            }
+        }
+    }
+    return selected.values.toList()
 }
 
 private fun RevFoxProduct.inPackage(packageId: String): RevFoxProduct = when (this) {

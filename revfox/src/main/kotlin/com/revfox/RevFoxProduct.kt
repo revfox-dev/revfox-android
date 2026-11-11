@@ -126,5 +126,105 @@ public data class RevFoxPackage(
     val displayName: String?,
     /** A subscription lists only the base plans the package names. */
     val products: List<RevFoxProduct>,
+    /** Text set on the package on the dashboard, such as a paywall's title. */
     val metadata: Map<String, String> = emptyMap(),
+    /**
+     * The package's products as configured on the dashboard, with their
+     * types. Look products up with [product], or shorthands such as [monthly].
+     */
+    val packageProducts: List<RevFoxPackageProduct> = emptyList(),
+) {
+    /**
+     * The Play product of the package's product of this type, or `null` when
+     * it has none or Play did not return it. A subscription lists only the
+     * base plans linked to that product.
+     */
+    public fun product(type: RevFoxPackageProductType): RevFoxProduct? =
+        packageProducts.firstOrNull { it.type == type }?.let(::storeProduct)
+
+    /** As [product], by identifier: `monthly`, or a custom product's identifier. */
+    public fun product(identifier: String): RevFoxProduct? =
+        packageProducts.firstOrNull { it.identifier == identifier }?.let(::storeProduct)
+
+    public val monthly: RevFoxProduct? get() = product(RevFoxPackageProductType.MONTHLY)
+    public val annual: RevFoxProduct? get() = product(RevFoxPackageProductType.ANNUAL)
+    public val sixMonth: RevFoxProduct? get() = product(RevFoxPackageProductType.SIX_MONTH)
+    public val threeMonth: RevFoxProduct? get() = product(RevFoxPackageProductType.THREE_MONTH)
+    public val twoMonth: RevFoxProduct? get() = product(RevFoxPackageProductType.TWO_MONTH)
+    public val weekly: RevFoxProduct? get() = product(RevFoxPackageProductType.WEEKLY)
+    public val lifetime: RevFoxProduct? get() = product(RevFoxPackageProductType.LIFETIME)
+
+    private fun storeProduct(packageProduct: RevFoxPackageProduct): RevFoxProduct? {
+        for (storeId in packageProduct.storeIds) {
+            val playId = storeId.substringBefore(':')
+            val basePlanId = if (':' in storeId) storeId.substringAfter(':') else null
+            when (val product = products.firstOrNull { it.id == playId } ?: continue) {
+                is RevFoxProduct.OneTime -> if (basePlanId == null) return product
+                is RevFoxProduct.Subscription -> {
+                    // Every base plan of the subscription this product links.
+                    val linked = product.basePlans.filter { plan ->
+                        packageProduct.storeIds.any { it == plan.productId || it == plan.storeId }
+                    }
+                    if (linked.isNotEmpty()) return product.copy(basePlans = linked)
+                }
+            }
+        }
+        return null
+    }
+}
+
+/**
+ * The role a product has in its package, set on the RevFox dashboard. A
+ * package has at most one product of each type except [CUSTOM].
+ */
+public enum class RevFoxPackageProductType {
+    MONTHLY,
+    ANNUAL,
+    SIX_MONTH,
+    THREE_MONTH,
+    TWO_MONTH,
+    WEEKLY,
+    LIFETIME,
+
+    /** Anything else, such as a consumable, found by its identifier. */
+    CUSTOM,
+    ;
+
+    internal companion object {
+        /** A value this SDK does not know yet is treated as custom. */
+        fun fromBackend(value: String?): RevFoxPackageProductType =
+            entries.firstOrNull { it.name == value?.uppercase() } ?: CUSTOM
+    }
+}
+
+/**
+ * One of a package's products as configured on the RevFox dashboard: what it
+ * is called and which Play products it sells in this app. The products
+ * themselves, with prices, are in [RevFoxPackage.products].
+ */
+public data class RevFoxPackageProduct(
+    /**
+     * How the package names the product: the type's name in lower case for
+     * the standard types (`monthly`, `annual`, `six_month`, …), or the
+     * identifier set on the dashboard for a custom product.
+     */
+    val identifier: String,
+    val type: RevFoxPackageProductType,
+    val displayName: String?,
+    /** The Play ids linked to the product: `productId:basePlanId` for a subscription base plan. */
+    val storeIds: List<String>,
 )
+
+/**
+ * Every package configured for the app, and the one marked current on the
+ * RevFox dashboard. Returned by [RevFox.fetchPackages].
+ */
+public data class RevFoxPackages(
+    /** The package marked current, or `null` when there is none or it sells nothing Play returned. */
+    val current: RevFoxPackage?,
+    /** Every package by identifier, the current one included. */
+    val all: Map<String, RevFoxPackage>,
+) {
+    /** The package with this identifier, or `null`. */
+    public fun get(id: String): RevFoxPackage? = all[id]
+}

@@ -181,6 +181,14 @@ public object RevFox {
     public suspend fun fetchPackage(id: String): RevFoxPackage = requireEngine().fetchPackage(id)
 
     /**
+     * Every package configured for this app, and the one marked current on the
+     * dashboard. Show [RevFoxPackages.current] on the paywall to change what it
+     * offers from the dashboard, without an app update. The products of every
+     * package are fetched from Play in one request.
+     */
+    public suspend fun fetchPackages(): RevFoxPackages = requireEngine().fetchPackages()
+
+    /**
      * Fetches products from Google Play, one per Play product id, in the order
      * of [ids]. Ids the store does not know about are dropped.
      *
