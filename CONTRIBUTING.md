@@ -17,3 +17,17 @@ of an employer? Make sure you are allowed to.
 ```bash
 ./gradlew :revfox:testDebugUnitTest
 ```
+
+## Releasing
+
+Pushing a tag such as `v0.1.0` publishes `dev.revfox:revfox-android` to Maven Central through
+[.github/workflows/publish.yml](.github/workflows/publish.yml). Set `version` in
+`revfox/build.gradle.kts` first; the workflow refuses a tag that doesn't match it.
+
+```bash
+git tag v0.1.0 && git push origin v0.1.0
+```
+
+It needs these repository secrets: `MAVEN_CENTRAL_USERNAME` and `MAVEN_CENTRAL_PASSWORD` (a user
+token from [central.sonatype.com](https://central.sonatype.com)), and `SIGNING_KEY`,
+`SIGNING_KEY_ID` and `SIGNING_KEY_PASSWORD` (the GPG key that signs the artifacts).

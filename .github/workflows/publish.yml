@@ -1,0 +1,78 @@
+name: publish
+
+# Publishes the SDK to Maven Central as dev.revfox:revfox-android when a tag
+# such as v0.1.0 is pushed. The tag must match `version` in
+# revfox/build.gradle.kts.
+#
+# Repository secrets (Settings › Secrets and variables › Actions):
+#   MAVEN_CENTRAL_USERNAME        the user token's username, from central.sonatype.com
+#   MAVEN_CENTRAL_PASSWORD        the user token's password
+#   SIGNING_KEY                   the ASCII-armored GPG private key
+#   SIGNING_KEY_ID                the key's ID, its last 8 characters
+#   SIGNING_KEY_PASSWORD          the key's passphrase
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+concurrency:
+  group: publish
+  cancel-in-progress: false
+
+jobs:
+  maven-central:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Check the tag matches the version
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' revfox/build.gradle.kts)
+          if [ "v${version}" != "${GITHUB_REF_NAME}" ]; then
+            echo "::error::Tag ${GITHUB_REF_NAME} does not match version ${version} in revfox/build.gradle.kts."
+            exit 1
+          fi
+
+      - name: Check the secrets are set
+        env:
+          MAVEN_CENTRAL_USERNAME: ${{ secrets.MAVEN_CENTRAL_USERNAME }}
+          MAVEN_CENTRAL_PASSWORD: ${{ secrets.MAVEN_CENTRAL_PASSWORD }}
+          SIGNING_KEY: ${{ secrets.SIGNING_KEY }}
+          SIGNING_KEY_ID: ${{ secrets.SIGNING_KEY_ID }}
+          SIGNING_KEY_PASSWORD: ${{ secrets.SIGNING_KEY_PASSWORD }}
+        run: |
+          # Maven Central rejects unsigned artifacts, and the build only signs
+          # when a key is configured.
+          for name in MAVEN_CENTRAL_USERNAME MAVEN_CENTRAL_PASSWORD SIGNING_KEY SIGNING_KEY_ID SIGNING_KEY_PASSWORD; do
+            if [ -z "${!name}" ]; then
+              echo "::error::The ${name} secret is not set."
+              exit 1
+            fi
+          done
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Test
+        run: ./gradlew :revfox:testDebugUnitTest
+
+      - name: Publish to Maven Central
+        # Gradle reads ORG_GRADLE_PROJECT_<name> as the property <name>.
+        env:
+          ORG_GRADLE_PROJECT_mavenCentralUsername: ${{ secrets.MAVEN_CENTRAL_USERNAME }}
+          ORG_GRADLE_PROJECT_mavenCentralPassword: ${{ secrets.MAVEN_CENTRAL_PASSWORD }}
+          ORG_GRADLE_PROJECT_signingInMemoryKey: ${{ secrets.SIGNING_KEY }}
+          ORG_GRADLE_PROJECT_signingInMemoryKeyId: ${{ secrets.SIGNING_KEY_ID }}
+          ORG_GRADLE_PROJECT_signingInMemoryKeyPassword: ${{ secrets.SIGNING_KEY_PASSWORD }}
+        run: ./gradlew :revfox:publishAndReleaseToMavenCentral --no-configuration-cache
