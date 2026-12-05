@@ -1,5 +1,6 @@
 package com.revfox
 
+import com.revfox.internal.obfuscatedAccountId
 import com.revfox.internal.purchases.OfflineCustomerBuilder
 import com.revfox.internal.purchases.PurchaseContext
 import com.revfox.internal.purchases.PurchaseRestorer
@@ -289,9 +290,9 @@ class PurchaseRestorerTest {
         val p = Pipeline()
         p.ledger.markPending("seen", "anon")
         p.store.owned = listOf(
-            storePurchase(token = "bought", accountId = "anon"),
+            storePurchase(token = "bought", accountId = "anon".obfuscatedAccountId()),
             storePurchase(token = "seen"),
-            storePurchase(token = "someone-else", accountId = "bob"),
+            storePurchase(token = "someone-else", accountId = "bob".obfuscatedAccountId()),
         )
         val result = p.restorer.carryOver("anon", p.context)
         assertEquals(2, result.linked)
@@ -301,7 +302,7 @@ class PurchaseRestorerTest {
 
     @Test fun carryOverThatCouldNotReachTheBackendIsIncomplete() = runTest {
         val p = Pipeline()
-        p.store.owned = listOf(storePurchase(accountId = "anon"))
+        p.store.owned = listOf(storePurchase(accountId = "anon".obfuscatedAccountId()))
         p.backend.transferHandler = { _, _ -> throw IOException() }
         assertFalse(p.restorer.carryOver("anon", p.context).isComplete)
     }

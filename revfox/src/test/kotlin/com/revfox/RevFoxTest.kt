@@ -5,6 +5,7 @@ import com.revfox.internal.attributes.AttributeKey
 import com.revfox.internal.billing.StorePricingPhase.Companion.FINITE_RECURRING
 import com.revfox.internal.billing.StorePurchaseFlowResult
 import com.revfox.internal.billing.StoreReplacement
+import com.revfox.internal.obfuscatedAccountId
 import com.revfox.internal.sha256
 import com.revfox.internal.storage.StorageKeys
 import kotlinx.coroutines.CoroutineStart
@@ -162,7 +163,7 @@ class IdentityTest {
         val h = Harness()
         launched(h)
         val anonymousId = RevFox.customerId!!
-        h.storeClient.owned = listOf(storePurchase(accountId = anonymousId), storePurchase(token = "other", accountId = "bob"))
+        h.storeClient.owned = listOf(storePurchase(accountId = anonymousId.obfuscatedAccountId()), storePurchase(token = "other", accountId = "bob".obfuscatedAccountId()))
         h.backend.customerHandler = { customerResponse(it.customerId, benefits = if (h.backend.transferCalls.isEmpty()) emptyList() else listOf("pro")) }
 
         val customer = RevFox.setCustomer("alice")
@@ -180,7 +181,7 @@ class IdentityTest {
         val h = Harness()
         launched(h)
         val anonymousId = RevFox.customerId!!
-        h.storeClient.owned = listOf(storePurchase(accountId = anonymousId))
+        h.storeClient.owned = listOf(storePurchase(accountId = anonymousId.obfuscatedAccountId()))
 
         RevFox.setCustomer("alice")
 
@@ -193,7 +194,7 @@ class IdentityTest {
     @Test fun carryOverThatFailedIsRetriedOnTheNextSync() = runTest {
         val h = Harness()
         launched(h)
-        h.storeClient.owned = listOf(storePurchase(accountId = RevFox.customerId))
+        h.storeClient.owned = listOf(storePurchase(accountId = RevFox.customerId!!.obfuscatedAccountId()))
         h.backend.transferHandler = { _, _ -> throw IOException() }
         RevFox.setCustomer("alice")
         assertTrue(h.store.read(StorageKeys.CARRY_OVER_FROM) != null)
@@ -208,7 +209,7 @@ class IdentityTest {
     @Test fun switchingCustomersCarriesNothingOver() = runTest {
         val h = Harness()
         launched(h, configuration(customerId = "bob"))
-        h.storeClient.owned = listOf(storePurchase(accountId = "bob"))
+        h.storeClient.owned = listOf(storePurchase(accountId = "bob".obfuscatedAccountId()))
         RevFox.setCustomer("alice")
         assertTrue(h.backend.transferCalls.isEmpty())
     }
@@ -225,7 +226,7 @@ class IdentityTest {
         h.backend.customerHandler = { customerResponse(it.customerId, benefits = listOf(it.customerId)) }
         launched(h)
         val anonymousId = RevFox.customerId!!
-        h.storeClient.owned = listOf(storePurchase(accountId = anonymousId))
+        h.storeClient.owned = listOf(storePurchase(accountId = anonymousId.obfuscatedAccountId()))
         h.backend.customerDelayMs = 100
 
         val alice = async { RevFox.setCustomer("alice") }
@@ -489,7 +490,7 @@ class PurchaseTest {
         val result = RevFox.purchase(activity, monthly())
 
         assertTrue(result is RevFoxPurchaseResult.Success)
-        assertEquals(Triple("pro", "token-monthly-trial", RevFox.customerId), h.storeClient.launches.single())
+        assertEquals(Triple("pro", "token-monthly-trial", RevFox.customerId!!.obfuscatedAccountId()), h.storeClient.launches.single())
         assertEquals(listOf("token-1" to false), h.storeClient.completed)
     }
 
@@ -551,7 +552,7 @@ class PurchaseTest {
 
         RevFox.purchase(activity, monthly())
 
-        assertEquals(anonymousId, h.storeClient.launches.single().third)
+        assertEquals(anonymousId.obfuscatedAccountId(), h.storeClient.launches.single().third)
         val disk = h.storeClient.diskAtLaunch.single()
         assertEquals(anonymousId, disk[StorageKeys.CUSTOMER_ID])
         assertEquals("1", disk[StorageKeys.IS_ANONYMOUS])
@@ -570,7 +571,7 @@ class PurchaseTest {
         assertEquals("pro:monthly", result.customer.purchases.single().productId)
         // Left for a later launch to report.
         assertTrue(h.storeClient.completed.isEmpty())
-        assertNull(h.storeClient.launches.single().third)
+        assertEquals("alice".obfuscatedAccountId(), h.storeClient.launches.single().third)
     }
 
     @Test fun rejectedPurchaseThrows() = runTest {
@@ -646,6 +647,37 @@ class PurchaseTest {
             h.storeClient.launchRequests.map { it.replacement },
         )
         assertTrue(h.storeClient.launchRequests.all { it.obfuscatedAccountId == "account-7" })
+    }
+
+    @Test fun accountIdIsTheHashedCustomerId() = runTest {
+        // The value the backend computes: base64 of SHA-256.
+        assertEquals("K9gGyX8OAK8aH8Myj6djqSaXI8jbj6xPk69x2xhtbpA=", "alice".obfuscatedAccountId())
+
+        val h = harness()
+        h.storeClient.products += oneTime()
+        launched(h, configuration(customerId = "alice"))
+        RevFox.purchase(activity, monthly())
+        RevFox.purchase(activity, RevFox.fetchProducts(listOf("coins")).single() as RevFoxProduct.OneTime)
+        assertEquals(
+            listOf("alice".obfuscatedAccountId(), "alice".obfuscatedAccountId()),
+            h.storeClient.launchRequests.map { it.obfuscatedAccountId },
+        )
+    }
+
+    @Test fun noAccountIdForAPlanChangeOrAnOwnedSubscription() = runTest {
+        // Play rejects a subscription purchase whose account id differs from
+        // the one on the subscription it replaces.
+        val h = harness()
+        h.storeClient.products += subscription(id = "basic")
+        h.storeClient.owned = listOf(storePurchase(token = "old-token", productId = "basic"))
+        launched(h, configuration(customerId = "alice"))
+        RevFox.purchase(
+            activity, monthly(),
+            replacing = RevFoxSubscriptionReplacement("basic:monthly", RevFoxReplacementMode.entries.first()),
+        )
+        h.storeClient.owned = listOf(storePurchase(token = "pro-token", productId = "pro"))
+        RevFox.purchase(activity, monthly())
+        assertEquals(listOf<String?>(null, null), h.storeClient.launchRequests.map { it.obfuscatedAccountId })
     }
 
     @Test fun switchingBasePlanWithinOneSubscriptionReplacesIt() = runTest {

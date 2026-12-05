@@ -5,6 +5,7 @@ import com.revfox.RevFoxException
 import com.revfox.internal.billing.StoreClient
 import com.revfox.internal.billing.StorePurchase
 import com.revfox.internal.log
+import com.revfox.internal.obfuscatedAccountId
 import com.revfox.internal.networking.BackendClient
 import com.revfox.internal.networking.toPublic
 import com.revfox.internal.storage.PurchaseLedger
@@ -46,8 +47,9 @@ internal class PurchaseRestorer(
      * signed in on this device, and those stay theirs.
      */
     suspend fun carryOver(previousId: String, context: PurchaseContext): CarryOverResult {
+        val previousAccountId = previousId.obfuscatedAccountId()
         val owned = store.ownedPurchases().filter { purchase ->
-            purchase.obfuscatedAccountId == previousId ||
+            purchase.obfuscatedAccountId == previousAccountId ||
                 ledger.entry(purchase.purchaseToken)?.customerId == previousId
         }
         if (owned.isEmpty()) return CarryOverResult(linked = 0, isComplete = true)

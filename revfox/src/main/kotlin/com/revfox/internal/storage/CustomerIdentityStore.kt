@@ -100,10 +100,6 @@ internal class CustomerIdentityStore(private val store: KeyValueStore) {
         return Identity(id, isAnonymous = store.read(StorageKeys.IS_ANONYMOUS) == "1")
     }
 
-    /**
-     * A bare UUID, so the same value fits Play's 64-character
-     * `obfuscatedAccountId` and lets a purchase be matched back to this
-     * install.
-     */
+    /** A bare UUID, the same shape of anonymous id the iOS SDK uses. */
     private fun newAnonymous() = Identity(UUID.randomUUID().toString(), isAnonymous = true)
 }

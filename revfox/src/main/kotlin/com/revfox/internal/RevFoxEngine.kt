@@ -354,9 +354,14 @@ internal class RevFoxEngine(
         val token = offerToken(details)
         val replacement = replacing?.let { oldSubscription(it) }
 
-        // An anonymous id is generated as a bare UUID so it can travel to Play
-        // here, which is what lets a purchase be matched back to this install.
-        val accountId = obfuscatedAccountId ?: context.customerId.takeIf { context.isAnonymous }
+        // The customer id travels to Play hashed, which lets a purchase be
+        // matched back to the customer. Play rejects a subscription purchase
+        // whose account id differs from the one on the subscription it
+        // replaces, so none is set for a plan change or for a subscription
+        // this Google account already owns.
+        val accountId = obfuscatedAccountId ?: context.customerId.obfuscatedAccountId().takeUnless {
+            replacement != null || (details.subscriptionOffers.isNotEmpty() && ownsAlready(playId))
+        }
 
         // Once Play holds the purchase, the identity it was made under has to
         // survive the process, or a relaunch mints another anonymous id and
@@ -394,6 +399,9 @@ internal class RevFoxEngine(
     }
 
     /** Play replaces a subscription by its purchase token, which only the device holds. */
+    private suspend fun ownsAlready(playId: String): Boolean =
+        dependencies.storeClient.ownedPurchases().any { it.playProductId == playId }
+
     private suspend fun oldSubscription(replacing: RevFoxSubscriptionReplacement): StoreReplacement {
         val oldPlayId = replacing.oldProductId.substringBefore(':')
         val owned = dependencies.storeClient.ownedPurchases().firstOrNull { it.playProductId == oldPlayId }

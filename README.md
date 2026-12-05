@@ -176,7 +176,10 @@ Once Play approves a purchase, `purchase` returns `Success` even if the backend 
 reached; the purchase stays unacknowledged and the next launch reports it. A purchase is never
 reported as failed because of the network. `RevFoxPurchaseResult.Pending` means the payment
 completes elsewhere; the result arrives through `RevFox.customer`.
-`obfuscatedAccountId` ties the purchase to your own account id and must not contain personal data.
+`obfuscatedAccountId` defaults to the customer id hashed (base64 of SHA-256, the value RevenueCat
+also sends), which lets the backend match Play notifications to the customer. A value you pass is
+sent as is and must not contain personal data. The default is left out for a plan change and for a
+subscription the Google account already owns, because Play rejects a different account id there.
 `isPersonalizedPrice = true` makes Play show the EU disclosure for a price personalised by
 automated decision-making.
 
